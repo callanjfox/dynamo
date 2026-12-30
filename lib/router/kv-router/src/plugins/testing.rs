@@ -297,6 +297,13 @@ impl SelectionCase {
         }
     }
 
+    /// The blocks of this request that the shared cache holds, as the router's lookup reports
+    /// them.
+    pub fn shared_cache_hits(mut self, hits: dynamo_worker_selection::SharedCacheHits) -> Self {
+        self.request.shared_cache_hits = Some(hits);
+        self
+    }
+
     /// The request ID `RequestInfo::request_id` returns.
     pub fn request_id(mut self, request_id: impl Into<String>) -> Self {
         self.request.mode = ScheduleMode::QueryOnly {

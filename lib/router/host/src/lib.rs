@@ -1001,6 +1001,9 @@ impl KvRouter {
             cache.attach_session_prefix_index(Arc::clone(index));
         }
 
+        let stored_block_observer = shared_cache
+            .as_ref()
+            .and_then(|cache| cache.stored_block_observer());
         // Engines the frontend dials directly publish KV events on their own ZMQ
         // sockets, which the selection core subscribes to per worker rank;
         // otherwise the runtime ingress feeds the index from the event plane.
@@ -1027,6 +1030,9 @@ impl KvRouter {
                 plugins::mode_selectors(),
             )
             .await?;
+            if let Some(observer) = stored_block_observer {
+                indexer.set_stored_observer(observer);
+            }
             (
                 Arc::new(DirectKvIngress::new(indexer.clone())),
                 None,
@@ -1045,6 +1051,7 @@ impl KvRouter {
                 kv_source_membership,
                 cancellation_token: cancellation_token.clone(),
                 session_prefix_index: session_prefix_index.clone(),
+                stored_block_observer,
                 remote_indexer_selectors: plugins::mode_selectors(),
             })
             .await?;
@@ -2219,14 +2226,10 @@ impl KvRouter {
         let block_hashes = compute_block_hash_for_seq(tokens, self.block_size, hash_options);
         let num_blocks = block_hashes.len();
 
-        let tiered_matches = self
-            .find_matches_by_tier_for_prompt(block_hashes, tokens.len())
-            .await?;
-
         let (shared_hits, shared_error) = if include_shared && lora_name.is_none_or(str::is_empty) {
             if let Some(shared_cache) = self.shared_cache.as_ref() {
                 match shared_cache
-                    .check_blocks(tokens, self.block_size, cache_namespace)
+                    .check_blocks(tokens, self.block_size, cache_namespace, &block_hashes)
                     .await
                 {
                     Ok(hits) => (Some(hits), None),
@@ -2241,6 +2244,10 @@ impl KvRouter {
         } else {
             (None, None)
         };
+
+        let tiered_matches = self
+            .find_matches_by_tier_for_prompt(block_hashes, tokens.len())
+            .await?;
 
         let shared_enabled = include_shared && self.shared_cache.is_some();
         let expected_workers = {
@@ -2479,6 +2486,7 @@ mod tests {
             _tokens: &[u32],
             _block_size: u32,
             _cache_namespace: Option<&str>,
+            _block_hashes: &[dynamo_kv_hashing::LocalBlockHash],
         ) -> Result<dynamo_worker_selection::host::SharedCacheHits, KvRouterError> {
             if self.should_error {
                 Err(KvRouterError::IndexerOffline)

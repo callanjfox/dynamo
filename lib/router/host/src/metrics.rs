@@ -343,6 +343,7 @@ pub struct RoutingOverheadMetrics {
     pub total: prometheus::Histogram,
     pub shared_cache_query: prometheus::Histogram,
     pub shared_cache_errors_total: prometheus::IntCounter,
+    pub shared_cache_untracked_total: prometheus::IntCounter,
 }
 
 static ROUTING_OVERHEAD_METRICS: OnceLock<RoutingOverheadMetrics> = OnceLock::new();
@@ -405,18 +406,21 @@ impl RoutingOverheadMetrics {
                 async_buckets,
             )
             .expect("overhead_shared_cache_query_ms");
-            let shared_cache_errors_total = {
-                let name = format!(
-                    "{}_{}",
-                    name_prefix::ROUTER,
-                    routing_overhead::SHARED_CACHE_ERRORS_TOTAL
-                );
+            let counter = |suffix: &str, help: &str| {
+                let name = format!("{}_{suffix}", name_prefix::ROUTER);
                 prometheus::IntCounter::with_opts(
-                    Opts::new(name, "Total shared cache failures")
-                        .const_label(labels::ROUTER_ID, &router_id),
+                    Opts::new(name, help).const_label(labels::ROUTER_ID, &router_id),
                 )
-                .expect("shared_cache_errors_total")
+                .expect("shared cache counter")
             };
+            let shared_cache_errors_total = counter(
+                routing_overhead::SHARED_CACHE_ERRORS_TOTAL,
+                "Total shared cache failures",
+            );
+            let shared_cache_untracked_total = counter(
+                routing_overhead::SHARED_CACHE_UNTRACKED_TOTAL,
+                "Shared cache objects stored while the router tracked as many as it can; their blocks get no credit",
+            );
             Self {
                 block_hashing,
                 indexer_find_matches,
@@ -425,6 +429,7 @@ impl RoutingOverheadMetrics {
                 total,
                 shared_cache_query,
                 shared_cache_errors_total,
+                shared_cache_untracked_total,
             }
         });
         registry.register(Box::new(m.block_hashing.clone()))?;
@@ -434,6 +439,7 @@ impl RoutingOverheadMetrics {
         registry.register(Box::new(m.total.clone()))?;
         registry.register(Box::new(m.shared_cache_query.clone()))?;
         registry.register(Box::new(m.shared_cache_errors_total.clone()))?;
+        registry.register(Box::new(m.shared_cache_untracked_total.clone()))?;
         Ok(())
     }
 
@@ -481,6 +487,11 @@ impl RoutingOverheadMetrics {
     /// Increment the shared cache error counter.
     pub fn inc_shared_cache_errors(&self) {
         self.shared_cache_errors_total.inc();
+    }
+
+    /// Count `objects` stored in the shared cache that the router does not track.
+    pub fn inc_shared_cache_untracked(&self, objects: u64) {
+        self.shared_cache_untracked_total.inc_by(objects);
     }
 }
 
@@ -1160,6 +1171,11 @@ dynamo_frontend_router_queue_pending_requests{model=\"model\",policy_class=\"def
             shared_cache_query: make("test_shared_cache_query_ms"),
             shared_cache_errors_total: prometheus::IntCounter::new(
                 "test_shared_cache_errors_total",
+                "test",
+            )
+            .unwrap(),
+            shared_cache_untracked_total: prometheus::IntCounter::new(
+                "test_shared_cache_untracked_total",
                 "test",
             )
             .unwrap(),

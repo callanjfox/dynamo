@@ -2244,7 +2244,7 @@ class KvRouterConfig:
                 The index neither holds nor restores KV cache, so a match is a routing hint rather than a guarantee that the blocks are still resident.
                 The index retains at most 16,384 least-recently-used sessions and opportunistically reclaims unreferenced logical leaves.
             shared_cache_multiplier: Deprecated; set this in the default policy parameters. Omitted values use the policy default (0.5 when shared cache is enabled).
-            shared_cache_type: External shared KV cache type, "none" or "hicache" (default: "none").
+            shared_cache_type: External shared KV cache type, "none", "hicache", or "vllm_mooncake" (default: "none").
             conditional_disagg_enabled: Enable conditional-disagg bypass from prefill to decode (default: False).
             conditional_disagg_media_requires_prefill: Keep media without block routing metadata on remote prefill.
             conditional_disagg_policy: Conditional-disagg policy, one of "isl_bounding", "prefill_load", or "isl_or_load" (default: "isl_bounding").
