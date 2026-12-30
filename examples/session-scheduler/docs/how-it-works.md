@@ -146,6 +146,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **It does not keep an agent on its worker.** Without a shared KV pool, many turns move to a worker that does not hold their prompt. See [Without a shared pool](configuration.md#without-a-shared-pool).
 - **A wait limit holds only while the tier has enough capacity.** For a family that waits to get its seat back, the limit is what rotation aims for. When a protected tier nearly fills the pool, the tier below it loses seats, and its limit becomes a target that waits can pass. The gauge `rotation_bound_broken` is 1 when the forecast says the limit cannot be kept. Treat it as the signal to add capacity.
 - **After a start, and on a quiet system, a tier without a goal can be locked out.** This is a known fault, not a setting to tune. See [After a start](#after-a-start).
+- **Prompts of a tier without a goal can delay the tiers above it.** Once sent to a prefill worker, a turn is not overtaken. In [live case A](#case-a), the prefill workers had been sent more than twice as many new `bronze` tokens in the 2 seconds before a late `gold` turn as before one on time. No setting that we tried fixes this without losing output.
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
 - **It does not yet use how a reply ended.** Dynamo can tell it whether a reply ended in a tool call, but it does not read that. Without pause hints from the client, a family reaches a stopping point only after 64 requests or 120 idle seconds. Our published results are with hints. On two seeds of case B in simulation, turning them off made no clear difference to `gold` or `silver`. Other cases and real clients are not measured. See [Stopping points](client-contract.md#stopping-points).
@@ -244,7 +245,7 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 ### Live runs on GPUs
 
-**These are examples of single runs, not a promise.** All live figures in these guides are in this section, except the [first minutes after a start](#after-a-start).
+**These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start) and the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b).
 
 #### Case A
 
@@ -262,6 +263,18 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 - **`gold` was lowest in minutes 15 to 40,** at 0.930, against 0.999 for the policy classes. An earlier development version had 0.975 there, with the same users. Late turns waited in the prefill engine, behind `bronze` prompts that had just been sent.
 - **The first 15 minutes were worse than the rest.** That is a known fault: see [After a start](#after-a-start).
 - **One request of 116,882 never ended for its client,** although the frontend had counted it as finished. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+
+#### Case A with a burst of silver users
+
+The same set-up with many new `silver` users at minute 30, seed 59. This was a development build with the same scheduler code. The policy classes ran beside it.
+
+| Minutes | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
+| --- | --- | --- |
+| 15 to 75 | 0.946 / 0.929 | 0.995 / 0.839 |
+| 30 to 35, the burst | 0.787 / 0.750 | 1.000 / 0.427 |
+| 35 to 40 | 0.869 / 0.881 | 0.990 / 0.719 |
+
+Weighted output on time was 17,070 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead.
 
 #### Case B
 
