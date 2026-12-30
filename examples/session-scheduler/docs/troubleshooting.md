@@ -171,7 +171,7 @@ A retried session waits from scratch, and `retry_place_kept_total` does not move
 
 ## A client waits forever
 
-The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this twice in 33 live runs, once per run, and do not know the cause. The scheduler and the engines had finished both requests.
+The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this in 3 of 34 live runs, one request in each, and do not know the cause. One of the three runs used Duru and not the session scheduler. In the two runs whose frontend log we have, the frontend had finished the whole answer.
 
 - Give the client a read timeout that it can live with. It must be longer than the longest `max_wait_s` in the policy, because a request that waits in line gets no bytes.
 - If you see it, save the open sockets (`/proc/net/tcp`) of the client and the frontend before you stop either. They show which side still holds the connection.

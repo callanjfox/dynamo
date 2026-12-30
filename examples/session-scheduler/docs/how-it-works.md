@@ -261,7 +261,7 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 - **Both met both goals.** The session scheduler gave 19% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
 - **`gold` was lowest in minutes 15 to 40,** at 0.930, against 0.999 for the policy classes. An earlier development version had 0.975 there, with the same users. Late turns waited in the prefill engine, behind `bronze` prompts that had just been sent.
 - **The first 15 minutes were worse than the rest.** That is a known fault: see [After a start](#after-a-start).
-- **One request of 116,882 never ended for its client,** although the frontend had logged it as finished. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+- **One request of 116,882 never ended for its client,** although the frontend had counted it as finished. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
 
 #### Case B
 
