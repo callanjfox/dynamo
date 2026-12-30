@@ -163,7 +163,7 @@ Turn on `DYN_SESSION_SCHEDULER_FORECAST_LOG=1` and compare the `fit` predictions
 
 A retried session waits from scratch, and `retry_place_kept_total` does not move.
 
-- The retry came more than two wait limits after the refused attempt.
+- The retry came more than one wait limit after the 429.
 - The retry sent a different `x-dynamo-turn-id` from the refused turn, so it counts as the next turn.
 - The retry used a different session id.
 - The refusal was an early one (`no_capacity`). A family refused before it got in keeps no place.

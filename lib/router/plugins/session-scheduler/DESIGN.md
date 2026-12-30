@@ -224,7 +224,7 @@ A family refused at its wait limit is away. Its place and its first offer are ke
 
 - The order check passes over it, so it holds nobody up.
 - No idle seat ends for it.
-- Its place ends two wait limits after the refused attempt (`leave`, `overdue`).
+- Its place ends two wait limits after the refused attempt arrived, so one after its 429 (`leave`, `overdue`).
 
 A retry with another `x-dynamo-turn-id` is the next turn, with a clock of its own.
 
@@ -335,7 +335,7 @@ jq -c '{t, r: .rotation.silver}' scheduler.seats.jsonl | tail -3
 | New families refused, forecast looks too long | `rotation.<tier>.correction`, `rate_per_s` | Bursty turnover raised the correction, or R is low because nobody reaches a stopping point |
 | Waits pass the limit | Seat log: whose seats were taken, `rotate`, and which tier got them | A higher tier near its limit, or seats still filling after a start |
 | A returning user was refused | Its last `unseat` and `leave`; `kind` in the refusal log | `lapsed`: it left by itself over 900 s ago, or `keep_place_s` ran out |
-| A retry waited from scratch | The refused attempt and the retry | A different turn id, a retry after two wait limits, or a refusal at the door, which keeps no place |
+| A retry waited from scratch | The refused attempt and the retry | A different turn id, a retry more than one wait limit after the 429, or a refusal at the door, which keeps no place |
 | Bronze gets nothing | `batch_yield.kv` and `batch_yield.guard` in the seats log | Expected while a tier with a goal is short. With under 30 judged turns, `guard` counts only the lateness those turns prove, so a cluster that just started or has little to do does not hold bronze |
 | Late turns in bursts | `family_cap` holds by family | One parent started many sub-agents on a full pool |
 | Sub-agents hold seats of their own | `family` in the seat log; `family_mismatches` in the stats | The first request had no parent header, or another tier or class |

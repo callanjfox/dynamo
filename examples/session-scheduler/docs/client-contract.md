@@ -143,9 +143,9 @@ A turn of a session without a seat waits in the lobby. If it is still waiting at
 
 A session refused at its wait limit keeps its place in line:
 
-- A retry within two wait limits of the refused attempt takes the same place and keeps the first attempt's arrival time, so its attainment is judged from the first offer. With the example's limit of 180 seconds for `gold` and `silver` that is 6 minutes.
+- A retry that comes within one wait limit of the 429 takes the same place and keeps the first attempt's arrival time, so its attainment is judged from the first offer. With the example's limit of 180 seconds for `gold` and `silver`, the client has 3 minutes after the 429. The retry can then wait for the whole limit again, and the same holds after each further 429.
 - While the client is away and none of its family's requests wait, the family holds nobody up. Sessions behind it go first. That includes a client that closes its connection while its turn is held: the turn leaves the line at once.
-- If the retry does not come within two wait limits, the session loses its place, and the retry counts as a new turn. Its earlier wait then no longer counts against the on-time share.
+- If the retry does not come within that time, the session loses its place, and the retry counts as a new turn. Its earlier wait then no longer counts against the on-time share.
 
 Retry the same request with the same session id, tenant, tier and class headers. If you send `x-dynamo-turn-id`, send the same value: a request with a different turn id counts as the session's next turn, with a new clock and wait. Back off between attempts; the reference client waits 2, 4, 8, 16, then 30 seconds.
 
