@@ -515,6 +515,12 @@ impl QueueModel {
         self.calibrated_wait_s(now_s, end, alone_s) + self.overhead_s(1)
     }
 
+    /// The prompts asked about with [`Self::ttft_behind_s`] since the queues last changed.
+    #[cfg(test)]
+    pub fn asked_behind(&self) -> usize {
+        self.behind.borrow().len()
+    }
+
     /// TTFT for a turn of `new` over `prefix` arriving now: the wait, then the overhead.
     pub fn ttft_s(&self, now_s: f64, new: u64, prefix: u64) -> f64 {
         self.wait_s(now_s, new, prefix) + self.overhead_s(new + prefix)

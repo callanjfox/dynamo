@@ -764,8 +764,11 @@ impl SeatInputs<'_> {
         let (Some(forecast), Some(limit_s)) = (self.forecast, self.tightest_live_ttft_s(s)) else {
             return false;
         };
+        let late = |new, cached| forecast.queue.ttft_behind_s(self.now_s, new, cached) > limit_s;
+        // A queue too long for the shortest prompt is too long for every other: one answer for all
+        // the turns held at that time, kept until the queues change.
         let (new, cached) = Self::prefill_split(s);
-        forecast.queue.ttft_behind_s(self.now_s, new, cached) > limit_s
+        late(1, 0) || late(new, cached)
     }
 
     /// Mean context of the turns in flight with this one added. Only turns in flight are in

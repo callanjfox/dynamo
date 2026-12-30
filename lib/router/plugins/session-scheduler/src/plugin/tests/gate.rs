@@ -764,6 +764,45 @@ async fn prefill_room_is_asked_once_for_each_tenant() {
     }
 }
 
+/// While prefill is too busy for the shortest prompt, one projection answers for every held turn,
+/// also of families with a seat and of requests without a tenant (each its own tenant).
+#[tokio::test(start_paused = true)]
+async fn a_full_prefill_queue_is_projected_once_for_all_held_turns() {
+    let mut s = scheduler(kv_only_tables(), 100_000_000);
+    let gate = s.dispatch_gate().unwrap();
+    let a = ctx("a", "silver", false);
+    let bronze: Vec<_> = (0..40)
+        .map(|i| ctx_class(&format!("z{i}"), "bronze", "best_effort"))
+        .collect();
+    for (i, z) in bronze.iter().enumerate().take(20) {
+        let first = format!("z{i}-1");
+        offer(&mut s, &first, z, 1_000);
+        gate.dispatched(&head(&first, z), None);
+        complete(&mut s, &first, 1_000).await;
+    }
+    offer(&mut s, "a1", &a, 1_000);
+    gate.dispatched(&head("a1", &a), None);
+    for (i, z) in bronze.iter().enumerate() {
+        offer(&mut s, &format!("z{i}-2"), z, 9_000 + 16 * i);
+    }
+    let worker = WorkerWithDpRank::new(1, 0);
+    {
+        let mut state = s.inner().state.lock();
+        let now_s = state.secs(Instant::now());
+        let queue = &mut state.forecast.as_mut().unwrap().queue;
+        queue.set_workers(&[worker]);
+        for i in 0..100 {
+            queue.sent(&format!("p{i}"), worker, 8_192, 0, 0, now_s);
+        }
+    }
+    for (i, z) in bronze.iter().enumerate() {
+        assert!(is_hold(gate.check(&head(&format!("z{i}-2"), z))));
+    }
+    assert_eq!(s.stats().decode_cap_holds_by.get("prefill"), Some(&40));
+    let state = s.inner().state.lock();
+    assert_eq!(state.forecast.as_ref().unwrap().queue.asked_behind(), 1);
+}
+
 /// A seated family's turn that waits for prefill (its tier has no goal) goes at the latest after
 /// its tier's own wait limit, however busy prefill still is.
 #[tokio::test(start_paused = true)]
