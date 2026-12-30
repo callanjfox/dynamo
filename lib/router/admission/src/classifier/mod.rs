@@ -3,11 +3,15 @@
 
 //! Public request-classifier contract and startup configuration.
 
+mod forward_pass;
 mod inputs;
+mod pool;
 mod progress;
 mod runtime;
 
+pub use forward_pass::{ForwardPass, KvLoad, PrefillProgress, RequestDetail};
 pub use inputs::RequestClassifierContext;
+pub use pool::PoolWorker;
 pub use progress::{RequestProgress, RequestProgressUpdater};
 pub use runtime::{ClassificationError, RequestClassifierRuntime, RequestLifecycle};
 

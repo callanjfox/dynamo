@@ -425,6 +425,15 @@ impl RoutingHost {
             .expect("routing host has no KV capability")
     }
 
+    pub(crate) fn endpoint(&self) -> &dynamo_runtime::component::Endpoint {
+        &self.inner.client.endpoint
+    }
+
+    /// The load monitor of this host's workers, when its load context runs one.
+    pub(crate) fn load_monitor(&self) -> Option<&dynamo_state_sync::load::KvWorkerMonitor> {
+        self.routing_context.as_ref()?.monitor()
+    }
+
     pub(crate) fn kv_router_if_enabled(&self) -> Option<&Arc<KvRouter>> {
         match &self.policy {
             RoutingPolicy::Kv(chooser) => Some(chooser),

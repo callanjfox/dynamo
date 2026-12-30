@@ -593,6 +593,23 @@ pub fn request_classifier_context(
     dynamo_admission::host::request_classifier_context(block_size, workers)
 }
 
+/// `context` with the worker pools a classifier reads through
+/// [`RequestClassifierContext::pool`].
+pub fn with_pools(
+    context: RequestClassifierContext,
+    pools: impl Fn(WorkerType) -> Vec<dynamo_admission::PoolWorker> + Send + Sync + 'static,
+) -> RequestClassifierContext {
+    dynamo_admission::host::with_pools(context, pools)
+}
+
+/// `context` with the forward passes that the test sends to `passes`.
+pub fn with_forward_passes(
+    context: RequestClassifierContext,
+    passes: tokio::sync::broadcast::Sender<std::sync::Arc<dynamo_admission::ForwardPass>>,
+) -> RequestClassifierContext {
+    dynamo_admission::host::with_forward_passes(context, move || passes.subscribe())
+}
+
 /// `context` with the time read from `now`, so a test steps the classifier's time and calls
 /// `tick` itself.
 pub fn with_clock(

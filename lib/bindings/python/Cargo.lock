@@ -2182,6 +2182,7 @@ dependencies = [
  "futures-util",
  "ordered-float 4.6.0",
  "parking_lot",
+ "prometheus",
  "rustc-hash 2.1.2",
  "serde",
  "thiserror 2.0.18",

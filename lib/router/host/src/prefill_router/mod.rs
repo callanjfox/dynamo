@@ -12,6 +12,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use dynamo_admission::AbortReason;
+use dynamo_router_protocol::worker_type::WorkerType;
 use dynamo_runtime::{
     engine::AsyncEngineContext,
     error::{DynamoError, ErrorClass, ErrorType, match_error_chain},
@@ -22,18 +23,22 @@ use dynamo_runtime::{
     protocols::{EndpointId, annotated::Annotated},
 };
 use dynamo_scheduler::host::{PrefillLoadEstimator, RouterConfigOverride, RoutingConstraints};
+use dynamo_state_sync::runtime_configs::RuntimeConfigWatch;
 use dynamo_worker_selection::host::ConditionalDisaggPolicy;
 use futures::{StreamExt, stream};
 
 use crate::{
     RoutingHost, SelectionPolicySource,
     encoder_router::EncoderResultReleaseSupported,
+    forward_pass_feed::ForwardPassFeed,
+    plugin_metrics::PluginMetrics,
     routing_host::{
         PrefillDispatch, ResponseItemOutcome, cancelled_error, classification_failure,
         classifier_abort_error, classifier_failure_response, classify_response_item,
         observe_response_item,
     },
     session_affinity::{AffinityTarget, SessionAffinityMode},
+    worker_pool::PoolSource,
     worker_set_target::{RouterTargetState, WorkerSetTarget, WorkerSetTargetId},
 };
 use dynamo_frontend_protocols::response_merge::{
@@ -266,6 +271,36 @@ type SharedClassifierRuntime = Arc<
     )>,
 >;
 
+/// The two pools the classifier of a `PrefillRouter` reads.
+#[derive(Default)]
+struct ClassifierPools {
+    /// The active binding's workers. Each binding that activates replaces it.
+    prefill: parking_lot::RwLock<Option<PoolSource>>,
+    decode: OnceLock<PoolSource>,
+    /// The passes of both pools' engines.
+    forward_passes: ForwardPassFeed,
+    /// The classifier's own metrics.
+    metrics: PluginMetrics,
+}
+
+impl ClassifierPools {
+    /// The ranks the classifier's own router selects from.
+    fn prefill_infos(&self) -> Vec<dynamo_router_protocol::columns::WorkerInfo> {
+        self.prefill.read().as_ref().map_or_else(Vec::new, |pool| {
+            crate::KvRouter::worker_infos_from_configs(&pool.configs().borrow())
+        })
+    }
+
+    fn read(&self, role: WorkerType) -> Vec<dynamo_admission::PoolWorker> {
+        match role {
+            WorkerType::Prefill => self.prefill.read().as_ref().map(PoolSource::read),
+            WorkerType::Decode => self.decode.get().map(PoolSource::read),
+            WorkerType::Aggregated | WorkerType::Encode => None,
+        }
+        .unwrap_or_default()
+    }
+}
+
 /// PrefillRouter is a forward-only operator that sits between Migration and the decode router.
 /// It optionally calls a prefill worker before routing to decode, extracting disaggregated_params
 /// from the prefill response and injecting them into the decode request.
@@ -304,8 +339,7 @@ pub struct PrefillRouter {
     /// target whose card advertises a configuration without it is logged.
     queueing_configured: bool,
     classifier_runtime: SharedClassifierRuntime,
-    classifier_workers:
-        Arc<parking_lot::RwLock<Option<dynamo_state_sync::runtime_configs::RuntimeConfigWatch>>>,
+    classifier_pools: Arc<ClassifierPools>,
     /// Owner of the prefill endpoint's shared state: the model manager, in production.
     provider: Arc<dyn PrefillEndpointProvider>,
     cancel_token: CancellationToken,
@@ -360,8 +394,7 @@ struct PrefillBuildContext {
     /// [`PrefillRouter::queueing_configured`].
     queueing_configured: bool,
     classifier_runtime: SharedClassifierRuntime,
-    classifier_workers:
-        Arc<parking_lot::RwLock<Option<dynamo_state_sync::runtime_configs::RuntimeConfigWatch>>>,
+    classifier_pools: Arc<ClassifierPools>,
     prefill_load_estimator: Option<Arc<dyn PrefillLoadEstimator>>,
     session_affinity_ttl: Option<std::time::Duration>,
     session_affinity_mode: SessionAffinityMode,
@@ -691,6 +724,37 @@ impl PrefillRouter {
             Err(_) => anyhow::bail!(
                 "PrefillRouter already has a different decode RoutingHost; rebuild requires a new PrefillRouter"
             ),
+        }
+    }
+
+    /// Whether a request classifier is configured for this router's prefill hop. It then
+    /// reads the decode pool, so the caller attaches one with [`Self::attach_decode_pool`].
+    pub fn configures_request_classifier(&self) -> bool {
+        self.plugins
+            .as_ref()
+            .is_some_and(crate::plugins::RouterPluginBuilder::has_request_classifier)
+    }
+
+    /// Let the classifier read the decode pool that `decode` routes to. `configs` are the
+    /// pool's workers, for a decode host without a KV router, which keeps them itself. Only the
+    /// first call counts.
+    pub fn attach_decode_pool(&self, decode: &RoutingHost, configs: Option<RuntimeConfigWatch>) {
+        let source = match decode.kv_router_if_enabled() {
+            Some(kv) => Some(kv.pool_source()),
+            None => configs.map(|configs| {
+                let monitor = decode.load_monitor().cloned();
+                PoolSource::new(
+                    configs,
+                    Arc::new(monitor.map_or_else(OnceLock::new, OnceLock::from)),
+                    None,
+                    None,
+                )
+            }),
+        };
+        if source.is_some_and(|source| self.classifier_pools.decode.set(source).is_ok()) {
+            self.classifier_pools
+                .forward_passes
+                .add_pool(decode.endpoint().clone(), self.cancel_token.child_token());
         }
     }
 

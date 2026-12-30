@@ -1420,6 +1420,18 @@ impl Indexer {
             Self::Remote { .. } | Self::None => None,
         }
     }
+
+    /// Host-pinned block counts of the cache owners attached to workers, as
+    /// [`LowerTierIndexers::cache_owner_block_counts`] describes; `None` without local lower
+    /// tiers. Unlike [`Self::track_resident_blocks`], it starts no tracking.
+    pub fn cache_owner_block_counts(&self) -> Option<crate::CacheOwnerBlockCounts> {
+        match self {
+            Self::Single { lower_tier, .. } | Self::Concurrent { lower_tier, .. } => {
+                lower_tier.cache_owner_block_counts()
+            }
+            Self::Remote { .. } | Self::None => None,
+        }
+    }
 }
 
 #[async_trait]

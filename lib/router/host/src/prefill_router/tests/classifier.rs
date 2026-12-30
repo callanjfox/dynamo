@@ -1535,6 +1535,44 @@ async fn retry_on_a_binding_without_the_classifier_keeps_the_classified_attempts
 }
 
 #[tokio::test]
+async fn a_decode_pool_without_a_kv_router_is_read_from_its_registrations() {
+    let (tx, _rx) = mpsc::unbounded_channel();
+    let fixture = DisaggFixture::new(
+        "test-rr-decode-pool",
+        RouterMode::RoundRobin,
+        Box::new(RecordingClassifier {
+            events: tx,
+            backend_priority: None,
+            reject_with: None,
+        }),
+        ScriptedDispatch::new(Vec::new()),
+        ScriptedDispatch::new(Vec::new()),
+    )
+    .await;
+    let (workers, configs) = watch::channel(HashMap::from([(
+        9,
+        ModelRuntimeConfig {
+            total_kv_blocks: Some(100),
+            ..Default::default()
+        },
+    )]));
+    let router = &fixture.prefill_router;
+    let decode_pool = || router.classifier_pools.read(WorkerType::Decode);
+
+    router.attach_decode_pool(&fixture.decode_host, None);
+    assert!(decode_pool().is_empty());
+
+    router.attach_decode_pool(&fixture.decode_host, Some(configs));
+    let pool = decode_pool();
+    assert_eq!(pool.len(), 1);
+    assert_eq!(pool[0].info().worker(), WorkerWithDpRank::new(9, 0));
+    assert_eq!(pool[0].info().total_kv_blocks(), Some(100));
+    assert_eq!(pool[0].block_size(), None);
+    workers.send(HashMap::new()).unwrap();
+    assert!(decode_pool().is_empty());
+}
+
+#[tokio::test]
 async fn kv_prefill_classifier_with_round_robin_decode_completes_on_decode_eof() {
     let (tx, mut rx) = mpsc::unbounded_channel();
     let decode_release = Arc::new(Notify::new());

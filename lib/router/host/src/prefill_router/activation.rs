@@ -180,7 +180,7 @@ impl PrefillRouter {
             admission_configured: false,
             queueing_configured: false,
             classifier_runtime: Arc::new(std::sync::OnceLock::new()),
-            classifier_workers: Arc::new(parking_lot::RwLock::new(None)),
+            classifier_pools: Arc::default(),
             provider,
             cancel_token: tokio_util::sync::CancellationToken::new(),
             decode_router_mode,
@@ -329,7 +329,7 @@ impl PrefillRouter {
             admission_configured,
             queueing_configured,
             classifier_runtime: Arc::new(std::sync::OnceLock::new()),
-            classifier_workers: Arc::new(parking_lot::RwLock::new(None)),
+            classifier_pools: Arc::default(),
             provider: provider.clone(),
             cancel_token: cancel_token.clone(),
             decode_router_mode,
@@ -542,16 +542,26 @@ impl PrefillRouter {
                         (Arc::clone(cell), Arc::clone(runtime))
                     } else {
                         let cell = Arc::new(std::sync::atomic::AtomicU32::new(block_size));
-                        let workers_slot = Arc::clone(&context.classifier_workers);
-                        let classifier_ctx = dynamo_admission::host::request_classifier_context(
-                            Arc::clone(&cell),
-                            move || {
-                                let guard = workers_slot.read();
-                                let Some(watch) = guard.as_ref() else {
-                                    return Vec::new();
-                                };
-                                crate::KvRouter::worker_infos_from_configs(&watch.borrow())
-                            },
+                        let own_pool = Arc::clone(&context.classifier_pools);
+                        let pools = Arc::clone(&context.classifier_pools);
+                        let passes = context.classifier_pools.forward_passes.clone();
+                        let classifier_ctx = dynamo_admission::host::with_pools(
+                            dynamo_admission::host::request_classifier_context(
+                                Arc::clone(&cell),
+                                move || own_pool.prefill_infos(),
+                            ),
+                            move |role| pools.read(role),
+                        );
+                        let classifier_ctx = dynamo_admission::host::with_forward_passes(
+                            classifier_ctx,
+                            move || passes.subscribe(),
+                        );
+                        let classifier_ctx = dynamo_admission::host::with_metrics(
+                            classifier_ctx,
+                            context.classifier_pools.metrics.registry(
+                                kv_chooser.client.endpoint.component(),
+                                &context.model_name,
+                            ),
                         );
                         let runtime = plugins
                             .build_request_classifier_runtime(
@@ -567,7 +577,7 @@ impl PrefillRouter {
                     block_size,
                     block_size_cell,
                     runtime,
-                    kv_chooser.workers_with_configs.clone(),
+                    kv_chooser.pool_source(),
                 ));
                 owns_request_classifier = true;
             }
@@ -620,9 +630,13 @@ impl PrefillRouter {
             )
         };
 
-        if let Some((block_size, block_size_cell, runtime, workers)) = pending_classifier_commit {
+        if let Some((block_size, block_size_cell, runtime, pool)) = pending_classifier_commit {
             block_size_cell.store(block_size, Ordering::Release);
-            *context.classifier_workers.write() = Some(workers);
+            *context.classifier_pools.prefill.write() = Some(pool);
+            context
+                .classifier_pools
+                .forward_passes
+                .add_pool(router.endpoint().clone(), load_context.cancellation_token());
             // One task builds a router's bindings, so the first commit sets the runtime and
             // every later one finds its own.
             let _ = context.classifier_runtime.set((block_size_cell, runtime));
@@ -736,7 +750,7 @@ impl PrefillRouter {
                 admission_configured: router_ref.admission_configured,
                 queueing_configured: router_ref.queueing_configured,
                 classifier_runtime: router_ref.classifier_runtime.clone(),
-                classifier_workers: router_ref.classifier_workers.clone(),
+                classifier_pools: router_ref.classifier_pools.clone(),
                 prefill_load_estimator: router_ref.prefill_load_estimator.clone(),
                 session_affinity_ttl: router_ref.session_affinity_ttl,
                 session_affinity_mode: router_ref.session_affinity_mode,
@@ -1435,6 +1449,30 @@ mod tests {
         };
         let retired_classifier = classifier_runtime(&router.binding().unwrap());
         assert_eq!(classifier_block_size(), Some(64));
+        use dynamo_router_protocol::worker_type::WorkerType;
+        // Each worker the classifier sees in `role`'s pool, with its block size.
+        let pool = |role| {
+            let context = classifier_context.lock().clone().unwrap();
+            let mut pool: Vec<_> = context
+                .pool(role)
+                .iter()
+                .map(|worker| (worker.info().worker().worker_id, worker.block_size()))
+                .collect();
+            pool.sort_unstable();
+            pool
+        };
+        let with_block_size = |size| {
+            let mut pool: Vec<_> = ids.iter().map(|&id| (id, Some(size))).collect();
+            pool.sort_unstable();
+            pool
+        };
+        assert!(router.configures_request_classifier());
+        assert_eq!(pool(WorkerType::Prefill), with_block_size(64));
+        assert_eq!(pool(WorkerType::Aggregated), []);
+        assert_eq!(pool(WorkerType::Decode), []);
+        // Any KV host stands in for the decode host.
+        router.attach_decode_pool(&router.binding().unwrap().router, None);
+        assert_eq!(pool(WorkerType::Decode), with_block_size(64));
         assert_eq!(
             router.available_worker_ids_for(&group_id, &endpoint.id()),
             Some(HashSet::from([ids[0]]))
@@ -1555,6 +1593,9 @@ mod tests {
         assert_eq!(classifiers_built.load(Ordering::Relaxed), 1);
         // The one classifier reads the block size of the binding that serves now.
         assert_eq!(classifier_block_size(), Some(32));
+        // So does its view of the prefill pool. The decode pool did not change.
+        assert_eq!(pool(WorkerType::Prefill), with_block_size(32));
+        assert_eq!(pool(WorkerType::Decode), with_block_size(64));
         assert_eq!(
             router
                 .binding()

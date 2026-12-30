@@ -64,11 +64,13 @@ pub use dynamo_scheduler::host::OverlapScoresResponse;
 
 pub(crate) mod embedded;
 pub mod encoder_router;
+mod forward_pass_feed;
 pub mod lora_demand;
 #[cfg(test)]
 mod lora_demand_tests;
 mod managed;
 pub mod metrics;
+mod plugin_metrics;
 pub mod plugins;
 pub mod prefill_router;
 mod request_lease;
@@ -76,6 +78,7 @@ pub mod role_routing;
 mod routing_host;
 pub(crate) use routing_host::hosted_picker;
 pub(crate) use routing_host::hosted_request;
+mod worker_pool;
 pub mod worker_set_target;
 
 pub mod lora_routing;
@@ -829,6 +832,10 @@ pub struct KvRouter {
     teardown_task_guard: Option<dynamo_runtime::engine::EngineContextGuard>,
     /// Optional session-aware logical prefix index.
     session_prefix_index: Option<Arc<SessionPrefixIndexer>>,
+    /// The load monitor of the routing host built over this router, when it runs one.
+    load_monitor: Arc<std::sync::OnceLock<dynamo_state_sync::load::KvWorkerMonitor>>,
+    /// The metrics of this router's own request classifier.
+    plugin_metrics: plugin_metrics::PluginMetrics,
 }
 
 fn resolve_tracking_model_name(
@@ -1180,6 +1187,8 @@ impl KvRouter {
             shared_cache,
             teardown_task_guard: None,
             session_prefix_index,
+            load_monitor: Arc::default(),
+            plugin_metrics: Default::default(),
         })
     }
 
@@ -1220,10 +1229,42 @@ impl KvRouter {
 
     /// Cached per-rank capacity and registration state for this router's classifier.
     pub fn request_classifier_context(&self) -> RequestClassifierContext {
+        let pool = self.pool_source();
         let workers = self.workers_with_configs.clone();
-        RequestClassifierContext::new(self.block_size, move || {
+        let context = RequestClassifierContext::new(self.block_size, move || {
             Self::worker_infos_from_configs(&workers.borrow())
-        })
+        });
+        let context = dynamo_admission::host::with_pools(context, move |role| match role {
+            WorkerType::Aggregated => pool.read(),
+            _ => Vec::new(),
+        });
+        let passes = forward_pass_feed::ForwardPassFeed::default();
+        passes.add_pool(
+            self.client.endpoint.clone(),
+            self.cancellation_token.child_token(),
+        );
+        let context =
+            dynamo_admission::host::with_forward_passes(context, move || passes.subscribe());
+        dynamo_admission::host::with_metrics(
+            context,
+            self.plugin_metrics
+                .registry(self.client.endpoint.component(), &self.tracking_model_name),
+        )
+    }
+
+    /// This router's workers, as a classifier's pool view reads them.
+    pub(crate) fn pool_source(&self) -> worker_pool::PoolSource {
+        worker_pool::PoolSource::new(
+            self.workers_with_configs.clone(),
+            Arc::clone(&self.load_monitor),
+            Some(self.indexer.clone()),
+            Some(self.block_size),
+        )
+    }
+
+    /// Read engine KV use for [`Self::pool_source`] from `monitor`, once.
+    pub(crate) fn attach_load_monitor(&self, monitor: &dynamo_state_sync::load::KvWorkerMonitor) {
+        let _ = self.load_monitor.set(monitor.clone());
     }
 
     /// Attach a shared request classifier runtime before placing this router into service.
@@ -2596,6 +2637,16 @@ mod tests {
         ]));
         router.workers_with_configs = workers;
         let context = router.request_classifier_context();
+        let turns = prometheus::IntCounter::new("turns_total", "Turns").unwrap();
+        context.metrics().register(Box::new(turns)).unwrap();
+        let component = router.client.endpoint.component();
+        let served = dynamo_metrics::MetricsHierarchy::get_metrics_registry(component)
+            .prometheus_expfmt_combined()
+            .unwrap();
+        assert!(
+            served.contains("dynamo_component_router_plugin_turns_total{"),
+            "{served}"
+        );
         assert_eq!(context.block_size(), 16);
         let mut snapshot = context.workers();
         snapshot.sort_by_key(WorkerInfo::worker);
@@ -2608,6 +2659,15 @@ mod tests {
                 WorkerInfo::new(WorkerWithDpRank::new(8, 0), WorkerCapacity::default()),
             ]
         );
+        let mut pool = context.pool(WorkerType::Aggregated);
+        pool.sort_by_key(|worker| worker.info().worker());
+        assert_eq!(
+            pool.iter().map(|worker| worker.info()).collect::<Vec<_>>(),
+            snapshot
+        );
+        assert!(pool.iter().all(|worker| worker.block_size() == Some(16)));
+        assert!(context.pool(WorkerType::Prefill).is_empty());
+        assert!(context.pool(WorkerType::Decode).is_empty());
         tx.send(HashMap::from([(
             8,
             ModelRuntimeConfig {

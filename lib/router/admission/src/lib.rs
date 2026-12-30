@@ -28,14 +28,16 @@ mod queue;
 pub use classifier::{
     AbortCause, AbortReason, ClassificationError, ClassificationOverrides, ClassifyEvent,
     ClassifyRequest, DispatchDecision, DispatchGate, DispatchHead, DispatchRecheck, FinishReason,
-    RequestClassifier, RequestClassifierContext, RequestClassifierError, RequestClassifierRuntime,
-    RequestInputs, RequestLifecycle, RequestProgress, RequestProgressUpdater,
+    ForwardPass, KvLoad, PoolWorker, PrefillProgress, RequestClassifier, RequestClassifierContext,
+    RequestClassifierError, RequestClassifierRuntime, RequestDetail, RequestInputs,
+    RequestLifecycle, RequestProgress, RequestProgressUpdater,
 };
 pub use lane_key::LaneKey;
 pub use profile::{
     AdmissionConfigError, PolicyClassConfig, PolicyProfile, RouterQueuePolicy,
     SYNTHETIC_POLICY_CLASS, UnknownPolicyClassError,
 };
+pub use prometheus;
 pub use queue::{
     BlockReason, DispatchCharge, LaneCheck, PolicyQueue, PolicyQueueEntry, PolicyQueueStats,
     QueueLane, QueueLimitKind, QueueMetadata, QueueRejection, QueueSnapshot, RecheckScope,
