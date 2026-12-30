@@ -129,7 +129,7 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 | Session scheduler, told 8 s / 40 ms | .498 / .384 | .461 / .432 | .993 / .998 | 20.2 / 20.4 | 27.3 / 27.4 | .308 / .330 | 141 / 108 |
 | ThunderAgent, default | .606 / .598 | .543 / .581 | .570 / .633 | 15.5 / 15.5 | 20.7 / 20.2 | .669 / .630 | 1 / 0 |
 | ThunderAgent, light idle, 0.01 | .000 / .000 | .000 / .000 | .512 / .643 | 26.4 / 26.5 | 29.1 / 28.9 | .209 / .006 | 3 / 3 |
-| Duru, default | .358 / .398 | .347 / .341 | .351 / .345 | 10.3 / 10.2 | 10.4 / 10.2 | .425 / .423 | 8 / 15 |
+| Duru, default weight | .358 / .398 | .347 / .341 | .351 / .345 | 10.3 / 10.2 | 10.4 / 10.2 | .425 / .423 | 8 / 15 |
 | Duru, 0.5, the file in this example | .568 / .549 | .541 / .565 | .549 / .574 | 15.0 / 15.0 | 18.8 / 19.1 | .346 / .333 | 7 / 10 |
 | Duru, light idle, 0.01 | .000 / .001 | .000 / .000 | .535 / .634 | 26.3 / 26.3 | 29.1 / 28.8 | .205 / .151 | 2 / 3 |
 
@@ -145,8 +145,8 @@ The last column counts users who had no answer when the run ended, over the whol
 | Session scheduler, told 8 s / 40 ms | .034 / .039 | .025 / .032 | .995 / .989 | 24.5 / 25.2 | 27.5 / 28.0 | .027 / .063 | 1 / 4 (0 / 0) |
 | ThunderAgent, default | .631 / .656 | .656 / .680 | .660 / .686 | 14.8 / 15.3 | 19.3 / 20.3 | .585 / .591 | 1 / 2 (0 / 0) |
 | ThunderAgent, light idle, 0.01 | .001 / .000 | .000 / .000 | .998 / .996 | 25.3 / 26.6 | 28.0 / 28.6 | .000 / .000 | 1 / 3 (0 / 0) |
-| Duru, default | .379 / .359 | .359 / .316 | .362 / .318 | 10.4 / 10.2 | 10.4 / 10.3 | .457 / .442 | 18 / 32 (0 / 0) |
-| Duru, 0.5, the file in this example | .632 / .540 | .646 / .558 | .713 / .620 | 15.6 / 15.1 | 20.0 / 19.5 | .314 / .298 | 3 / 18 (0 / 0) |
+| Duru, default weight | .379 / .359 | .359 / .315 | .362 / .317 | 10.4 / 10.2 | 10.4 / 10.3 | .457 / .442 | 18 / 32 (0 / 0) |
+| Duru, 0.5, the file in this example | .632 / .538 | .645 / .556 | .712 / .618 | 15.6 / 15.1 | 20.0 / 19.5 | .314 / .298 | 3 / 18 (0 / 0) |
 | Duru, light idle, 0.01 | .001 / .000 | .000 / .000 | .996 / .983 | 25.4 / 26.6 | 28.0 / 28.7 | .000 / .000 | 3 / 7 (0 / 0) |
 
 The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Most of the 202 and 278 users that the session scheduler never answered came after minute 75: 174 and 195. It refused 199 and 275 of them with a 429. The other schedulers refuse nobody, so their users wait instead.
@@ -154,11 +154,11 @@ The last column counts the same over the whole run, and in brackets those of the
 - **At 8 s / 40 ms the light settings do well in case B, and so does the session scheduler when it is told to aim there.** The light settings give the most output in both cases, and in case B none of their users waited 10 minutes. They beat the session scheduler's 2 s / 20 ms run at that looser target. Told 8 s / 40 ms, the session scheduler is level with them: it gets .995 / .989 of silver there, against .998 / .996 for ThunderAgent and .996 / .983 for Duru. In case A it is ahead: .993 / .998, against .512 / .643 and .535 / .634.
 - **At 2 s / 20 ms the light settings miss almost every turn**, because they run at about 26 ms per token.
 - **Whose settings these are.** We chose the light settings, Duru's 0.5 and its threshold of 16 after we had seen results. We tuned the session scheduler on these cases. Neither other team has reviewed our settings.
-- **Rows.** `*-8s-40ms` tells the session scheduler 8 s / 40 ms, and `*-duru-defaults` gives Duru its default. The suites have no row for the light settings in cases A and B: set `acting_token_weight` to 0.01 in the policy file. Policy classes are not in these tables: in simulation they [do not match a live run yet](#limits-of-the-simulation).
+- **Rows.** `*-8s-40ms` tells the session scheduler 8 s / 40 ms, and `*-duru-defaults` gives Duru its default weight, with our threshold, prefill budget and step times. The suites have no row for the light settings in cases A and B: set `acting_token_weight` to 0.01 in the policy file. Policy classes are not in these tables: in simulation they [do not match a live run yet](#limits-of-the-simulation).
 - **Where the rows come from.** All are our own runs of these cells. The session scheduler's 2 s / 20 ms rows can be checked against [`expected.json`](../simulation/expected.json), which holds its results only. Nothing in the repository confirms its 8 s / 40 ms rows, the rows of ThunderAgent and Duru, or any row of the next section, policy classes included: run the cells to check them.
 - **Builds.** The rows of ThunderAgent and Duru, here and in the next section, are from this version. The session scheduler's rows are from this version too, before we corrected the simulation, and those of policy classes are from an earlier build. The correction changes nothing for a scheduler that asks which prompt tokens are cached, as the session scheduler and policy classes do. We ran both again with it on case B with seed 59, and the request records were the same, byte for byte.
 
-**Case B on GPUs, seed 59**
+**Live: case B on GPUs, seed 59**
 
 **One live run each. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them.** The cluster, model and targets are those of [Live runs on GPUs](how-it-works.md#live-runs-on-gpus).
 
@@ -169,10 +169,11 @@ The last column counts the same over the whole run, and in brackets those of the
 | Duru, 0.5, threshold 16 | .559 | .566 | .615 | 14.8 | 19.6 | .279 | 0 (0) |
 
 - **The rows of ThunderAgent and Duru agree with the simulation,** to within .05 on target, 1% of output and 2 points of long waits.
-- **The session scheduler's silver is lower than simulated,** .700 against .761. Its gold is within .02 and its output within 2%, and 5 points fewer users waited 10 minutes. A likely part of it is the last 20 minutes of that run, described in [Live runs on GPUs](how-it-works.md#case-b).
+- **The session scheduler's silver is lower than simulated,** .700 against .761. Its gold is within .02 and its output within about 2%, and 5 points fewer users waited 10 minutes. A likely part of it is the last 20 minutes of that run, described in [Live runs on GPUs](how-it-works.md#case-b).
 - **Turns sent, without the turns that waiting users would have sent:** gold and silver were on target for .973 and .870 on the session scheduler, .967 and .968 on ThunderAgent, and .867 and .878 on Duru. So ThunderAgent serves well those it lets run, and makes others wait. The session scheduler refuses some new silver users instead: 243 of 729 were never served.
 - **The live runs last 75 minutes and then finish what is waiting,** so the last column cannot be compared with the two-hour simulated runs.
-- **The three runs were hours apart, on two builds with the same scheduler code.** ThunderAgent ran without the session affinity of its guide, as in simulation. Policy classes with the same users are in [Live runs on GPUs](how-it-works.md#case-b).
+- **Each row is one run.** The difference on silver between the session scheduler and ThunderAgent is within what one run can show. The one on gold is not.
+- **The three runs were hours apart, on two builds with the same scheduler code.** The session scheduler and ThunderAgent ran on a development build, Duru on the published one. ThunderAgent's clock changed after its run, which is not meant to change anything on a live router. ThunderAgent ran without the session affinity of its guide, as in simulation. Policy classes with the same users are in [Live runs on GPUs](how-it-works.md#case-b).
 
 
 ### Agents without tiers
@@ -210,7 +211,7 @@ Each cell has two seeds, 53 / 59.
 | `policy-classes`, one class | 8,500 / 8,476 | 5.36 / 5.57 |
 | `thunderagent`, default | 2,375 / 2,324 | 16.75 / 15.44 |
 | `thunderagent`, light idle, 0.01 | 7,895 / 7,989 | 4.45 / 4.65 |
-| `duru`, default | 2,089 / 1,927 | 17.99 / 18.31 |
+| `duru`, default weight | 2,089 / 1,927 | 17.99 / 18.31 |
 | `duru`, light idle, 0.01 | 8,032 / 8,058 | 4.15 / 4.01 |
 
 **The session scheduler does not lead here.** Normal routing with one class finishes the most turns, and Duru with the light setting has the lowest slowdown at p90. We chose the light settings after we had seen results. Policy classes [do not match a live run yet](#limits-of-the-simulation), so do not decide on their row.

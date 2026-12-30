@@ -30,7 +30,7 @@ kubectl get crd podcliquesets.grove.io
 
 If it is not, turn it on in the Dynamo platform chart with `global.grove.install=true`, or with `global.grove.enabled=true` if you install Grove yourself. An operator of this version needs Grove `v0.2.1-beta1` or later. [Multinode Orchestration](../../../docs/fern/pages/kubernetes/installation/multinode-orchestration.md) has the commands. Do this before you deploy: a deployment that was made without Grove does not move to it, so delete it and create it again.
 
-1. Build the image and push it to your registry: see [Build the image](#build-the-image). **Nobody has built this image from this branch yet,** so expect to fix something. [Installing wheels at start](#for-development-install-wheels-at-start) is the other way, and its script has not run either.
+1. Build the image and push it to your registry: see [Build the image](#build-the-image). **Nobody has built this image from this branch yet,** so expect to fix something. [Installing wheels at start](#for-development-install-wheels-at-start) is the other way. It has run once on GB200: see [What has been tested](run-a-case-on-a-cluster.md#what-has-been-tested).
 2. Set `newName` and `newTag` in the `kustomization.yaml` of the overlay you want to use. Every container uses this one image: the frontend, the workers, the state agent and the Mooncake master.
 
    ```yaml

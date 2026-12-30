@@ -110,6 +110,11 @@ Known limits:
   it becomes a target, and `rotation_bound_broken` is the signal to add capacity. Waits can also pass
   it while seats first fill after a start: in simulation of an earlier build, at 180 s for silver, the longest
   wait was 1.2 to 1.5 times the limit. See [DESIGN.md](DESIGN.md).
+- For up to 10 minutes after a start, and on a quiet system, new families of a tier without a goal
+  can be locked out. After a start they are then let in together, which delays the first tokens of
+  the tiers above for a few minutes.
+- A turn that was sent to a prefill worker is not overtaken. Long prompts of a tier without a goal
+  can so delay the tiers above.
 - When the pool is full, a family with many sub-agents runs only its share of turns at once. The
   turns held for this (`family_cap`) come in bursts and can be late.
 - A new family that is refused early keeps no place. Its retry is judged against the line as it is

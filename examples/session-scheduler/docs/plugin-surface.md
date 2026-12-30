@@ -348,7 +348,7 @@ These parts are policy. They hold our answers to who goes first, and yours may d
 
 - The interface and the session scheduler pass their unit and router tests, and have run in a live router with mock workers.
 - `tier-limit`: the code above compiles and its test passes against this build. It has not run in a frontend.
-- The session scheduler ran on GPUs, with vLLM and a real Mooncake pool: see [Live runs on GPUs](how-it-works.md#live-runs-on-gpus). The scheduler's code was this one. The branch as a whole has not run there.
+- The session scheduler ran on GPUs, with vLLM and a real Mooncake pool: see [Live runs on GPUs](how-it-works.md#live-runs-on-gpus). In case A the branch as a whole ran there, as wheels built from it. The other runs used development builds with the same scheduler code.
 
 ## Next steps
 

@@ -162,7 +162,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 
 ### After a start
 
-For the first 10 minutes after the frontend starts, new users of a tier without a goal (`bronze`) can get no seats, even on an idle system. They are then let in together. Their prompts fill the prefill queues, and turns of the tiers above get their first token late for a few minutes.
+For the first 10 minutes after the frontend starts, new users of a tier without a goal (`bronze`) can get no seats, even on a nearly idle system. They are then let in together. Their prompts fill the prefill queues, and turns of the tiers above get their first token late for a few minutes.
 
 **Why.** Such a tier gives way while a tier above it runs late. To judge that, the scheduler needs 30 finished or late turns of the tiers above, and it leaves out all turns of its first 10 minutes. Until it can judge, it assumes that those tiers need all the room. So the same can happen at any time on a quiet system: one running `gold` or `silver` turn keeps new `bronze` users out while fewer than 30 turns have been judged.
 
