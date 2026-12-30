@@ -24,8 +24,8 @@ No scheduler here is best for every case. Start from what you need: promises to 
 | `thunderagent` | Keeping agent programs' KV on the GPUs while they use tools | No | No | No | GPU KV of the prefill workers |
 | `duru` | Slowing every agent down by the same factor | No | No | No | The same as ThunderAgent |
 
-> [!WARNING]
-> **All results for ThunderAgent and Duru on this page are being rerun. Do not use them.** Our simulation told both schedulers which prompt tokens were already cached. The live router does not: they do not ask for that, so it counts whole prompts. The count of prefill work in progress was therefore too low for them. We also chose Duru's `prefill_busy_threshold_frac` on that simulation, and on a real router it may hold back far more than intended. This is a fault in our simulation and our settings, not in ThunderAgent or Duru.
+> [!NOTE]
+> **Corrected: earlier results for ThunderAgent and Duru were wrong, and the mistake was ours, not theirs.** Our simulation told both schedulers which prompt tokens were already cached, which the live router does not do for them, so it counted too little prefill work in progress. We also ran Duru with a `prefill_busy_threshold_frac` of 1.0, which made more users wait long. The simulation now follows the live router, Duru's threshold is 16, and every ThunderAgent and Duru row on this page was run again.
 
 > [!IMPORTANT]
 > **ThunderAgent and Duru run here outside what their authors describe.** ThunderAgent's guide covers aggregated workers and counts GPU KV only. These cells have separate prefill and decode workers and a shared KV pool. Neither team has reviewed the settings: they are ours. The session scheduler was tuned on these scenarios. ThunderAgent and Duru are not told any tier or target, so shares on target measure something they do not aim for. Repeat this note beside every table that you share.
@@ -56,13 +56,15 @@ What we changed for Duru:
 
 | Setting | Default | Here | Why |
 | --- | --- | --- | --- |
-| `prefill_busy_threshold_frac` | None | 1.0 | Without it nothing waits in the router, and Duru has nothing to order |
+| `prefill_busy_threshold_frac`: how much prefill work a worker may have before new turns wait in the router, in multiples of `max_batched_tokens` | None | 16 | Our choice, see below. Duru orders the turns that wait there. Without a threshold it still holds agents back, but few turns wait for a busy worker |
 | `prefill_budget` | 512 | 65536 | The prefill workers' `max_batched_tokens` |
 | `calibration_path` | A fixed cost per token | Step times from the cell's speed table | The session scheduler has the same table |
 | `thunderagent.acting_token_weight`: how much of an idle agent's KV counts | 1 | 0.5 | Our choice, see below |
 
 > [!IMPORTANT]
-> **We chose Duru's weight by our measure, not by Duru's.** Of 0.01, 0.05, 0.18, 0.5 and 1, the value 0.5 gave the most output on target over cases A and B (one seed, tiers weighted 2, 1 and 0.5). Every user who came at least 10 minutes before the end got an answer, but for one. By Duru's own goal, an equal slowdown, 0.01 and 0.05 were the most even. ThunderAgent's weight was tried the same way, and its default was best by that measure. Show Duru's default next to 0.5.
+> **We chose Duru's weight by our measure, not by Duru's.** Of 0.01, 0.5 and 1, the value 0.5 gives the most output on target over cases A and B together (two seeds, tiers weighted 2, 1 and 0.5). In case A alone, 0.01 is slightly ahead. **By Duru's own goal, an equal slowdown, 0.01 is better than 0.5 in both cases**, and fewer users wait 10 minutes or more. With 0.5, four users who came at least 10 minutes before the end had no answer, over the four runs. For ThunderAgent we compared 0.01 and its default, 1, and the default is better by our measure. Show Duru's default and 0.01 next to 0.5.
+>
+> **We chose the threshold after we had seen results.** On case B with seed 59, the values 4, 16, 64 and none were level. Against 1.0, 16 leaves fewer users waiting 10 minutes or more and slows users more evenly, in cases A and B with both seeds. In three of those four runs it gives 3 to 5 % less output.
 
 | Rows | Duru's weight | ThunderAgent's weight |
 | --- | --- | --- |
@@ -119,25 +121,21 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 
 **Case A: gold and silver fit, bronze fills the rest**
 
-**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
-
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Session scheduler, told 2 s / 20 ms | .973 / .976 | .969 / .966 | .997 / 1.000 | 17.2 / 17.3 | 25.9 / 25.9 | .198 / .141 | 3 / 2 |
 | Session scheduler, told 8 s / 40 ms | .498 / .384 | .461 / .432 | .993 / .998 | 20.2 / 20.4 | 27.3 / 27.4 | .308 / .330 | 141 / 108 |
-| ThunderAgent, default | .547 / .629 | .524 / .567 | .557 / .623 | 15.4 / 15.5 | 20.4 / 19.9 | .675 / .647 | 1 / 0 |
-| ThunderAgent, light idle, 0.01 | .000 / .001 | .000 / .000 | .530 / .648 | 26.4 / 26.5 | 29.2 / 28.9 | .210 / .013 | 4 / 2 |
-| Duru, default | .379 / .402 | .345 / .344 | .347 / .346 | 10.4 / 10.4 | 10.5 / 10.3 | .449 / .422 | 10 / 15 |
-| Duru, 0.5, the file in this example | .566 / .480 | .512 / .526 | .564 / .580 | 15.7 / 15.3 | 20.2 / 19.8 | .411 / .383 | 7 / 5 |
-| Duru, light idle, 0.01 | .000 / .001 | .000 / .000 | .604 / .666 | 26.2 / 26.2 | 28.6 / 28.7 | .134 / .120 | 2 / 7 |
+| ThunderAgent, default | .606 / .598 | .543 / .581 | .570 / .633 | 15.5 / 15.5 | 20.7 / 20.2 | .669 / .630 | 1 / 0 |
+| ThunderAgent, light idle, 0.01 | .000 / .000 | .000 / .000 | .512 / .643 | 26.4 / 26.5 | 29.1 / 28.9 | .209 / .006 | 3 / 3 |
+| Duru, default | .358 / .398 | .347 / .341 | .351 / .345 | 10.3 / 10.2 | 10.4 / 10.2 | .425 / .423 | 8 / 15 |
+| Duru, 0.5, the file in this example | .568 / .549 | .541 / .565 | .549 / .574 | 15.0 / 15.0 | 18.8 / 19.1 | .346 / .333 | 7 / 10 |
+| Duru, light idle, 0.01 | .000 / .001 | .000 / .000 | .535 / .634 | 26.3 / 26.3 | 29.1 / 28.8 | .205 / .151 | 2 / 3 |
 
 The last column counts users who had no answer when the run ended, over the whole run. Everyone in it came after minute 75. For the session scheduler told 8 s / 40 ms, 139 of the 141 and 105 of the 108 were bronze, which it serves last. The users who waited 10 minutes or more there were all bronze too.
 
 **Case B: silver does not fit**
-
-**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
 
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
@@ -145,20 +143,32 @@ The last column counts users who had no answer when the run ended, over the whol
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Session scheduler, told 2 s / 20 ms | .989 / .991 | .804 / .761 | .867 / .810 | 18.0 / 18.0 | 23.5 / 23.6 | .275 / .321 | 202 / 278 (27 / 81) |
 | Session scheduler, told 8 s / 40 ms | .034 / .039 | .025 / .032 | .995 / .989 | 24.5 / 25.2 | 27.5 / 28.0 | .027 / .063 | 1 / 4 (0 / 0) |
-| ThunderAgent, default | .682 / .699 | .645 / .676 | .650 / .680 | 14.8 / 15.3 | 19.1 / 20.3 | .577 / .582 | 1 / 1 (0 / 0) |
-| ThunderAgent, light idle, 0.01 | .001 / .000 | .000 / .000 | .998 / .996 | 25.4 / 26.6 | 28.0 / 28.7 | .000 / .000 | 1 / 3 (0 / 0) |
-| Duru, default | .377 / .349 | .348 / .307 | .352 / .310 | 10.3 / 10.1 | 10.2 / 10.1 | .443 / .450 | 17 / 22 (0 / 0) |
-| Duru, 0.5, the file in this example | .617 / .522 | .616 / .553 | .688 / .634 | 16.1 / 16.0 | 20.1 / 20.4 | .330 / .336 | 6 / 20 (0 / 0) |
-| Duru, light idle, 0.01 | .000 / .000 | .000 / .000 | .982 / .964 | 25.5 / 26.6 | 28.0 / 28.7 | .000 / .000 | 1 / 5 (0 / 0) |
+| ThunderAgent, default | .631 / .656 | .656 / .680 | .660 / .686 | 14.8 / 15.3 | 19.3 / 20.3 | .585 / .591 | 1 / 2 (0 / 0) |
+| ThunderAgent, light idle, 0.01 | .001 / .000 | .000 / .000 | .998 / .996 | 25.3 / 26.6 | 28.0 / 28.6 | .000 / .000 | 1 / 3 (0 / 0) |
+| Duru, default | .379 / .359 | .359 / .316 | .362 / .318 | 10.4 / 10.2 | 10.4 / 10.3 | .457 / .442 | 18 / 32 (0 / 0) |
+| Duru, 0.5, the file in this example | .632 / .540 | .646 / .558 | .713 / .620 | 15.6 / 15.1 | 20.0 / 19.5 | .314 / .298 | 3 / 18 (0 / 0) |
+| Duru, light idle, 0.01 | .001 / .000 | .000 / .000 | .996 / .983 | 25.4 / 26.6 | 28.0 / 28.7 | .000 / .000 | 3 / 7 (0 / 0) |
 
 The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Most of the 202 and 278 users that the session scheduler never answered came after minute 75: 174 and 195. It refused 199 and 275 of them with a 429. The other schedulers refuse nobody, so their users wait instead.
 
-- **At 8 s / 40 ms the light settings do well in case B, and so does the session scheduler when it is told to aim there.** The light settings give the most output in both cases, and in case B none of their users waited 10 minutes. They beat the session scheduler's 2 s / 20 ms run at that looser target. Told 8 s / 40 ms, the session scheduler gets .995 / .989 of silver there, against .998 / .996 for ThunderAgent and .982 / .964 for Duru.
+- **At 8 s / 40 ms the light settings do well in case B, and so does the session scheduler when it is told to aim there.** The light settings give the most output in both cases, and in case B none of their users waited 10 minutes. They beat the session scheduler's 2 s / 20 ms run at that looser target. Told 8 s / 40 ms, the session scheduler is level with them: it gets .995 / .989 of silver there, against .998 / .996 for ThunderAgent and .996 / .983 for Duru. In case A it is ahead: .993 / .998, against .512 / .643 and .535 / .634.
 - **At 2 s / 20 ms the light settings miss almost every turn**, because they run at about 26 ms per token.
-- **Whose settings these are.** We chose the light settings and Duru's 0.5 after we had seen results. We tuned the session scheduler on these cases. Neither other team has reviewed our settings.
+- **Whose settings these are.** We chose the light settings, Duru's 0.5 and its threshold of 16 after we had seen results. We tuned the session scheduler on these cases. Neither other team has reviewed our settings.
 - **Rows.** `*-8s-40ms` tells the session scheduler 8 s / 40 ms, and `*-duru-defaults` gives Duru its default. The suites have no row for the light settings in cases A and B: set `acting_token_weight` to 0.01 in the policy file. Policy classes are not in these tables: in simulation they [do not match a live run yet](#limits-of-the-simulation).
 - **Where the rows come from.** All are our own runs of these cells. The session scheduler's 2 s / 20 ms rows can be checked against [`expected.json`](../simulation/expected.json), which holds its results only. Nothing in the repository confirms its 8 s / 40 ms rows, the rows of ThunderAgent and Duru, or any row of the next section, policy classes included: run the cells to check them.
-- **Builds.** The session scheduler's rows are from this version. The other rows are from an earlier build. We ran two of them again on this version, ThunderAgent's default and Duru's 0.5, on case B with seed 59. The request records were the same, byte for byte.
+- **Builds.** The rows of ThunderAgent and Duru, here and in the next section, are from this version. The session scheduler's rows are from this version too, before we corrected the simulation, and those of policy classes are from an earlier build. The correction changes nothing for a scheduler that asks which prompt tokens are cached, as the session scheduler and policy classes do. We ran both again with it on case B with seed 59, and the request records were the same, byte for byte.
+
+<!-- LIVE RESULTS GO HERE: case B, seed 59, on GPUs. Fill in every cell and say what differs from the
+simulation, then remove this comment. Do not publish the table with empty cells.
+
+**Case B on GPUs, seed 59**
+
+| Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered (came in minutes 15 to 75) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Session scheduler, told 2 s / 20 ms | | | | | | | |
+| ThunderAgent, default | | | | | | | |
+| Duru, 0.5, threshold 16 | | | | | | | |
+-->
 
 ### Agents without tiers
 
@@ -187,8 +197,6 @@ Slowdown is the time an agent has a request in progress, waiting in the router i
 
 Each cell has two seeds, 53 / 59.
 
-**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
-
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
 | Scheduler | `more-agents-than-cache`: turns an hour while all slots are full | `small-and-large-agents`: slowdown at p90 |
@@ -197,14 +205,14 @@ Each cell has two seeds, 53 / 59.
 | `policy-classes`, one class | 8,500 / 8,476 | 5.36 / 5.57 |
 | `thunderagent`, default | 2,375 / 2,324 | 16.75 / 15.44 |
 | `thunderagent`, light idle, 0.01 | 7,895 / 7,989 | 4.45 / 4.65 |
-| `duru`, default | 2,090 / 2,023 | 18.76 / 17.85 |
-| `duru`, light idle, 0.01 | 7,985 / 7,962 | 4.09 / 3.98 |
+| `duru`, default | 2,089 / 1,927 | 17.99 / 18.31 |
+| `duru`, light idle, 0.01 | 8,032 / 8,058 | 4.15 / 4.01 |
 
 **The session scheduler does not lead here.** Normal routing with one class finishes the most turns, and Duru with the light setting has the lowest slowdown at p90. We chose the light settings after we had seen results. Policy classes [do not match a live run yet](#limits-of-the-simulation), so do not decide on their row.
 
 - **Holding agents back, not routing.** With one worker of each kind there is no choice of worker.
 - **`*-light-idle`** counts an idle agent for 1 % of its KV in ThunderAgent and Duru. By default they count it in full, against the GPUs only, although the pool could hold it.
-- **`small-and-large-agents-with-queue`** gives normal routing the queue threshold that Duru needs. It tells Duru's gain from the threshold's.
+- **`small-and-large-agents-with-queue`** gives normal routing the same queue threshold as Duru, 16. It tells Duru's gain from the threshold's.
 
 ### Reading a rush
 

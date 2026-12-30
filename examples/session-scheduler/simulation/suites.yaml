@@ -331,7 +331,7 @@ cells:
     schedule: agents-48-small-large-longer
   # The same runs one at a time, to measure slowdown against. One scheduler is enough: nothing waits.
   - {<<: *agents, name: small-and-large-agents-alone, users: 1, schedule: agents-48-small-large-longer-alone, schedulers: [policy-classes]}
-  # Normal routing with the queue threshold that Duru needs, to tell Duru's gain from the threshold's.
+  # Normal routing with Duru's queue threshold, to tell Duru's gain from the threshold's.
   - <<: *small_and_large
     name: small-and-large-agents-with-queue
     schedulers: [policy-classes]
@@ -339,7 +339,7 @@ cells:
       policy-classes:
         <<: *one_class
         policy_classes:
-          - {name: agents, quantum: 1, queue_policy: fcfs, prefill_busy_threshold_frac: 1.0}
+          - {name: agents, quantum: 1, queue_policy: fcfs, prefill_busy_threshold_frac: 16.0}
     short: []
   # An idle agent counts for 1 % of its KV. By default it counts in full, against the GPUs only.
   - &light_idle
