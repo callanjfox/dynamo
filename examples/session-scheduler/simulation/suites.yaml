@@ -108,7 +108,8 @@ engine:
     latency_ms: 110
   workers:
     prefill:
-      parallelism: &tp4
+      parallelism:
+        # Each side has its own block, so that a size can set the two worker counts apart.
         {replicas: 2, tensor: 4, pipeline: 1, attention_data: 1, moe_tensor: 1, moe_expert: 4}
       scheduler:
         max_batched_tokens: 65536
@@ -137,7 +138,8 @@ engine:
             fpm_parquet_path: "@prefill-steps/fpm_forward_perf.parquet"
             method: direct
     decode:
-      parallelism: *tp4
+      parallelism:
+        {replicas: 2, tensor: 4, pipeline: 1, attention_data: 1, moe_tensor: 1, moe_expert: 4}
       scheduler:
         max_batched_tokens: 8192
         max_sequences: 384
