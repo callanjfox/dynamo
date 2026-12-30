@@ -401,7 +401,7 @@ impl RequestClassifier for DuruClassifier {
         .with_pinned_worker(info.pinned_worker());
 
         let capacities = self.inner.capacity_cache.snapshot();
-        let now = Instant::now();
+        let now = self.inner.capacity_cache.now();
         let ingress_score = {
             let mut inner = self.inner.state.lock();
             inner.sync_expired_programs(now);
@@ -465,7 +465,7 @@ impl RequestClassifier for DuruClassifier {
         if !tracked {
             return;
         }
-        let now = Instant::now();
+        let now = self.inner.capacity_cache.now();
         let capacities = self.inner.capacity_cache.snapshot();
         let should_notify = {
             let mut inner = self.inner.state.lock();
@@ -544,7 +544,7 @@ impl DispatchGate for DuruGate {
         can_dispatch: &mut dyn FnMut(LaneKey, &str, Option<WorkerWithDpRank>) -> bool,
     ) {
         let capacities = self.inner.capacity_cache.snapshot();
-        let now = Instant::now();
+        let now = self.inner.capacity_cache.now();
         let mut inner = self.inner.state.lock();
         inner.sync_expired_programs(now);
         let capacity_changed = inner
@@ -687,7 +687,7 @@ impl DispatchGate for DuruGate {
             return DispatchDecision::go(None);
         };
         let capacities = self.inner.capacity_cache.snapshot();
-        let now = Instant::now();
+        let now = self.inner.capacity_cache.now();
         let mut inner = self.inner.state.lock();
         if inner.ta.is_immediate_admission(id) {
             inner
@@ -716,7 +716,7 @@ impl DispatchGate for DuruGate {
                         .into_iter()
                         .chain(alpha_wake)
                         .min()
-                        .map(|at| at.max(Instant::now() + MIN_RECHECK_DELAY)),
+                        .map(|at| at.max(self.inner.capacity_cache.now() + MIN_RECHECK_DELAY)),
                 },
             };
         }
@@ -732,7 +732,7 @@ impl DispatchGate for DuruGate {
             // Ranking may have taken us past the deadline. Give the host a future retry.
             until: inner
                 .hold_until
-                .map(|at| at.max(Instant::now() + MIN_RECHECK_DELAY)),
+                .map(|at| at.max(self.inner.capacity_cache.now() + MIN_RECHECK_DELAY)),
         }
     }
 
@@ -741,12 +741,11 @@ impl DispatchGate for DuruGate {
             return;
         };
         let capacities = self.inner.capacity_cache.snapshot();
+        let now = self.inner.capacity_cache.now();
         let needs_recheck = {
             let mut inner = self.inner.state.lock();
             inner.refresh_cache_credit(request_id, self.inner.block_size);
-            let changed = inner
-                .ta
-                .dispatched(request_id, target, &capacities, Instant::now());
+            let changed = inner.ta.dispatched(request_id, target, &capacities, now);
             if changed {
                 inner.invalidate_gate_cache();
             } else if let Some((id, _, _, index)) = inner.winner.take()
@@ -1323,6 +1322,47 @@ mod tests {
             })
             .await;
         reply
+    }
+
+    #[test]
+    fn fair_share_time_runs_on_the_hosts_clock() {
+        use std::sync::atomic::{AtomicU64, Ordering};
+
+        let start = Instant::now();
+        let elapsed_ms = Arc::new(AtomicU64::new(0));
+        let host = Arc::clone(&elapsed_ms);
+        let context = dynamo_kv_router::plugins::testing::with_clock(
+            RequestClassifierContext::new(16, Vec::new),
+            move || start + Duration::from_millis(host.load(Ordering::Relaxed)),
+        );
+        let config = DuruConfig::default();
+        let cost_model = CostModel::LinearFallback {
+            prefill_ms_per_token: config.fallback_prefill_ms_per_token,
+            decode_ms_per_step: config.fallback_decode_ms_per_step,
+        };
+        let mut classifier = DuruClassifier::with_capacity_provider(
+            config,
+            cost_model,
+            16,
+            capacity_provider(context),
+        );
+        let session = SessionContext::new("s".into(), None, None, None);
+        classify(
+            &mut classifier,
+            classify_request(64, Some("r"), Some(session), None),
+        )
+        .unwrap();
+        elapsed_ms.store(2_000, Ordering::Relaxed);
+        let now = classifier.inner.capacity_cache.now();
+        let mut state = classifier.inner.state.lock();
+        state.live_u.advance(now);
+        let lookahead = classifier
+            .inner
+            .cost_model
+            .next_five_secs(64, 0, 512)
+            .unwrap();
+        let (score, _) = state.request_score("r", &classifier.inner, now, None);
+        assert!((score.unwrap() - 2.0 / lookahead).abs() < 1e-9);
     }
 
     #[tokio::test(start_paused = true)]
