@@ -35,8 +35,7 @@ dependencies = [
 [[package]]
 name = "aisim-core"
 version = "0.15.0-dev.202612010000000115"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "05d1438447011871f7aab71f56e06641227145b9f847f5678bf131925b8fe4a6"
+source = "git+https://github.com/callanjfox/aisim?rev=c3a377dfa16fdf39eb665ebc069bf1d45005a42f#c3a377dfa16fdf39eb665ebc069bf1d45005a42f"
 dependencies = [
  "anyhow",
  "arrow-array",
