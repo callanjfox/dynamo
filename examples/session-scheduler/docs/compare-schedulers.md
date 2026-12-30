@@ -212,7 +212,7 @@ Each cell has two seeds, 53 / 59.
 
 - **Holding agents back, not routing.** With one worker of each kind there is no choice of worker.
 - **`*-light-idle`** counts an idle agent for 1 % of its KV in ThunderAgent and Duru. By default they count it in full, against the GPUs only, although the pool could hold it.
-- **`small-and-large-agents-with-queue`** gives normal routing the same queue threshold as Duru, 16. It tells Duru's gain from the threshold's.
+- **`small-and-large-agents-with-queue`** gives normal routing the same queue threshold as Duru, 16. It tells Duru's gain from the threshold's. Its slowdown at p90 is 5.17 / 5.31, close to normal routing without a threshold. So the lower slowdown of Duru with the light setting comes from Duru, not from the threshold.
 
 ### Reading a rush
 
