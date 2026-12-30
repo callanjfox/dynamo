@@ -2334,6 +2334,8 @@ mod tests {
         async fn on_event(&mut self, event: ClassifyEvent) {
             let _ = self.0.send(match event {
                 ClassifyEvent::Sent { .. } => "sent",
+                ClassifyEvent::DecodeSent { .. } => "decode_sent",
+                ClassifyEvent::PrefillDone { .. } => "prefill_done",
                 ClassifyEvent::Responding { .. } => "responding",
                 ClassifyEvent::Completed { .. } => "completed",
                 ClassifyEvent::Aborted { .. } => "aborted",
@@ -2641,11 +2643,17 @@ mod tests {
             ),
         }
         if classifier != ClassifierOn::Neither {
-            let mut expected = vec!["classify", "sent"];
+            // Only the prefill hop reports the two legs of an attempt.
+            let (sent, responding): (&[_], &[_]) = if classifier == ClassifierOn::Prefill {
+                (&["sent", "decode_sent"], &["prefill_done", "responding"])
+            } else {
+                (&["sent"], &["responding"])
+            };
+            let mut expected = [&["classify"], sent].concat();
             if !decode_tokens.is_empty() {
-                expected.push("responding");
+                expected.extend(responding);
             }
-            expected.extend(["sent", "responding", "completed"]);
+            expected.extend([sent, responding, &["completed"]].concat());
             let events = tokio::time::timeout(Duration::from_secs(5), async {
                 let mut events = Vec::new();
                 while let Some(event) = seen.recv().await {

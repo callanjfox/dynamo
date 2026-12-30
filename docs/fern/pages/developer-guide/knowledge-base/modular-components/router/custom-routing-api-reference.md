@@ -225,6 +225,11 @@ Apply a freshness limit and account for unknown requests separately. The budget 
 - To reject, return a typed `DynamoError`. `ErrorClass::CapacityExhausted` gives HTTP 529, or 429 with `DYN_HTTP_OVERLOAD_STATUS_CODE=429`; `ErrorClass::RateLimited` gives 429.
 - Rows cover every eligible rank, including overloaded ones, in unspecified order. A group only selection supplies, such as `KV_COPY`, reads as `None`. The rows are a snapshot lent for the call; selection takes its own later and can pick another worker.
 - The factory receives a `RequestClassifierContext` with `block_size()` and `workers()`, the registered ranks as `WorkerInfo`, updated as registrations change. `block_size()` can change when a disaggregated prefill worker set is replaced, so read it where you use it, not once in the factory. Each factory-created classifier owns its state, so frontend replicas do not share it.
+- `RequestClassifierContext::now()` is the host's time. Read it instead of `Instant::now()`, so that a test can drive it with `plugins::testing::with_clock`.
+
+### Ticks
+
+A classifier that has work no request brings, such as letting a hold expire or sweeping idle state, returns `Some` from `tick_interval`. Dynamo then calls `tick` at least that often, and earlier when `next_wakeup` names an earlier time. It asks `next_wakeup` after each `classify`, `on_event` and `tick`. All of them run under the classifier lock, so keep them short. By default there are no ticks.
 
 ### Sequence Hashes
 
@@ -251,12 +256,16 @@ Each eligible scheduling attempt, including retries, copies `8 * hashes.len()` b
 
 | `ClassifyEvent` | Use |
 |---|---|
-| `Sent` | Record the worker and rank used. |
-| `Responding` | The worker started responding. |
-| `Completed` | Release state; read final context tokens when available. |
-| `Aborted` | Release state after rejection, cancellation or failure. |
+| `Sent` | Record the worker and rank used, and whether they run only the prefill (`disaggregated`). |
+| `PrefillDone` | Disaggregated serving only: the prefill ended; read how many prompt tokens the engine reused, when it says. |
+| `DecodeSent` | Disaggregated serving only: record the decode worker, and its rank when the router chose one. |
+| `Responding` | The first output arrived. |
+| `Completed` | Release state; read the final context tokens and the `finish_reason` when available. |
+| `Aborted` | Release state after rejection, cancellation or failure; `reason` says which. |
 
-In disaggregated serving, an event's `worker` is a prefill worker, including while a decode worker streams the response. The decode worker is not reported, and the `workers` view and a gate's targets are prefill workers. `Sent`, `Responding`, and `Completed` name the prefill worker that received the request. `Aborted` names the prefill worker that was selected, also when dispatch to it failed, and names none when the request failed before selection. No retry is classified again. A retry on a KV-routed prefill hop reports the prefill worker it is sent to. A retry that runs while the decode worker set has no prefill worker set to pair with, or while the prefill hop is not KV-routed, reports no worker of its own, and its final event names the prefill worker of the classified attempt.
+`at()` is when the router saw the transition, on the clock of `ingress_at()`. Events can be delivered late under load, so measure from `at()`: time to first token is `Responding`'s `at()` minus `ingress_at()`. `DecodeSent` and `PrefillDone` come in either order, because some engines start decode before prefill ends; `PrefillDone` then arrives with the first output and carries the earlier time.
+
+In disaggregated serving, an event's `worker` is a prefill worker, including while a decode worker streams the response. Only `DecodeSent` names the decode worker, and the `workers` view and a gate's targets are prefill workers. `Sent`, `Responding`, and `Completed` name the prefill worker that received the request. `Aborted` names the prefill worker that was selected, also when dispatch to it failed, and names none when the request failed before selection. No retry is classified again. A retry on a KV-routed prefill hop reports the prefill worker it is sent to. A retry that runs while the decode worker set has no prefill worker set to pair with, or while the prefill hop is not KV-routed, reports no worker of its own, and its final event names the prefill worker of the classified attempt.
 
 ## Testing Helpers
 

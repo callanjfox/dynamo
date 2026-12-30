@@ -6,8 +6,8 @@ use crate::prefill_router::provider::TestEndpointProvider;
 use crate::{KvRouter, LlmDispatch};
 use dynamo_frontend_protocols::request_state::migration::MigrationState;
 use dynamo_kv_router::plugins::request_classifier::{
-    ClassifyEvent, ClassifyRequest, RequestClassifier, RequestClassifierError, RequestInputs,
-    RequestProgress,
+    AbortReason, ClassifyEvent, ClassifyRequest, RequestClassifier, RequestClassifierError,
+    RequestInputs, RequestProgress,
 };
 use dynamo_kv_router::plugins::worker_selection::WorkerCandidates;
 use dynamo_model_card::local_model::runtime_config::ModelRuntimeConfig;
@@ -47,7 +47,7 @@ enum ObservedEvent {
     Aborted {
         request_id: String,
         worker: Option<WorkerWithDpRank>,
-        has_error: bool,
+        reason: AbortReason,
     },
 }
 
@@ -77,16 +77,17 @@ impl RequestClassifier for RecordingClassifier {
 
     async fn on_event(&mut self, event: ClassifyEvent) {
         let observed = match event {
-            ClassifyEvent::Sent { request_id, worker } => {
-                ObservedEvent::Sent { request_id, worker }
-            }
-            ClassifyEvent::Responding { request_id, worker } => {
-                ObservedEvent::Responding { request_id, worker }
-            }
+            ClassifyEvent::Sent {
+                request_id, worker, ..
+            } => ObservedEvent::Sent { request_id, worker },
+            ClassifyEvent::Responding {
+                request_id, worker, ..
+            } => ObservedEvent::Responding { request_id, worker },
             ClassifyEvent::Completed {
                 request_id,
                 worker,
                 context_tokens,
+                ..
             } => ObservedEvent::Completed {
                 request_id,
                 worker,
@@ -95,11 +96,12 @@ impl RequestClassifier for RecordingClassifier {
             ClassifyEvent::Aborted {
                 request_id,
                 worker,
-                error,
+                reason,
+                ..
             } => ObservedEvent::Aborted {
                 request_id,
                 worker,
-                has_error: error.is_some(),
+                reason,
             },
             _ => return,
         };
@@ -701,7 +703,7 @@ async fn prefill_classifier_lifecycle_completes_on_decode_eof_not_prefill_eof() 
         ObservedEvent::Aborted {
             request_id: "probe".to_string(),
             worker: Some(prefill_worker),
-            has_error: false,
+            reason: AbortReason::Dropped,
         }
     );
 
@@ -772,7 +774,7 @@ async fn request_stopped_during_decode_aborts_the_lifecycle() {
         ObservedEvent::Aborted {
             request_id: "req-stop".to_string(),
             worker: Some(prefill_worker),
-            has_error: false,
+            reason: AbortReason::Cancelled,
         },
     ] {
         assert_eq!(next_event(&mut rx).await, expected);
@@ -881,7 +883,7 @@ async fn prefill_classifier_rejection_prevents_prefill_and_decode_dispatch() {
         ObservedEvent::Aborted {
             request_id: "req-reject".to_string(),
             worker: None,
-            has_error: true,
+            reason: AbortReason::Error,
         }
     );
 }
@@ -949,12 +951,17 @@ async fn prefill_classifier_terminal_one_token_prefill_completes_lifecycle() {
 
 #[tokio::test]
 async fn terminal_one_token_prefill_that_reports_failure_aborts_lifecycle() {
-    for (namespace, finish_reason) in [
+    for (namespace, finish_reason, reason) in [
         (
             "test-prefill-cls-terminal-error",
             FinishReason::Error("engine failed".to_string()),
+            AbortReason::Error,
         ),
-        ("test-prefill-cls-terminal-cancel", FinishReason::Cancelled),
+        (
+            "test-prefill-cls-terminal-cancel",
+            FinishReason::Cancelled,
+            AbortReason::Cancelled,
+        ),
     ] {
         let (tx, mut rx) = mpsc::unbounded_channel();
         let prefill_dispatch = ScriptedDispatch::new(vec![Box::new(move |_req, ctx| {
@@ -1006,7 +1013,7 @@ async fn terminal_one_token_prefill_that_reports_failure_aborts_lifecycle() {
             ObservedEvent::Aborted {
                 request_id: "req-term-fail".to_string(),
                 worker: Some(prefill_worker),
-                has_error: false,
+                reason,
             },
         ] {
             assert_eq!(next_event(&mut rx).await, expected, "{namespace}");
@@ -1058,7 +1065,7 @@ async fn prefill_failure_aborts_classifier_lifecycle_without_migration() {
         ObservedEvent::Aborted {
             request_id: "req-fail".to_string(),
             worker: Some(prefill_worker),
-            has_error: true,
+            reason: AbortReason::Error,
         }
     );
 }
@@ -1089,6 +1096,7 @@ impl RequestClassifier for TokenInputProbe {
             request_id,
             worker,
             context_tokens,
+            ..
         } = event
         {
             let _ = self.events.send(ObservedEvent::Completed {
@@ -1339,7 +1347,7 @@ async fn decode_stream_that_ends_in_failure_aborts_prefill_classifier_lifecycle(
             ObservedEvent::Aborted {
                 request_id: "req-decode-fail".to_string(),
                 worker: Some(prefill_worker),
-                has_error: false,
+                reason: AbortReason::Error,
             },
             "{namespace}"
         );
@@ -1511,7 +1519,7 @@ async fn retry_on_a_binding_without_the_classifier_keeps_the_classified_attempts
             ObservedEvent::Aborted {
                 request_id: "req-unowned-retry".to_string(),
                 worker: Some(classified_worker),
-                has_error: true,
+                reason: AbortReason::Error,
             }
         } else {
             assert_eq!(result.unwrap().collect::<Vec<_>>().await.len(), 1);
@@ -1584,5 +1592,217 @@ async fn kv_prefill_classifier_with_round_robin_decode_completes_on_decode_eof()
             worker: prefill_worker,
             context_tokens: Some(5),
         }
+    );
+}
+
+/// Forwards every lifecycle event, for the fields and events [`RecordingClassifier`] drops, and
+/// gives each request the deadline `due_in` after its ingress, if any.
+struct RawEvents {
+    events: mpsc::UnboundedSender<ClassifyEvent>,
+    due_in: Option<Duration>,
+}
+
+#[async_trait]
+impl RequestClassifier for RawEvents {
+    fn classify(
+        &mut self,
+        mut request: ClassifyRequest,
+        _workers: WorkerCandidates<'_>,
+    ) -> Result<ClassifyRequest, Box<RequestClassifierError>> {
+        if let Some(due_in) = self.due_in {
+            request.set_due_at(request.ingress_at() + due_in);
+        }
+        Ok(request)
+    }
+
+    async fn on_event(&mut self, event: ClassifyEvent) {
+        let _ = self.events.send(event);
+    }
+}
+
+async fn events_until_terminal(
+    events: &mut mpsc::UnboundedReceiver<ClassifyEvent>,
+) -> Vec<ClassifyEvent> {
+    let mut seen = Vec::new();
+    loop {
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("timed out waiting for classifier event")
+            .expect("classifier event channel closed");
+        let terminal = matches!(
+            event,
+            ClassifyEvent::Completed { .. } | ClassifyEvent::Aborted { .. }
+        );
+        seen.push(event);
+        if terminal {
+            return seen;
+        }
+    }
+}
+
+/// A prefill whose engine starts decode at once: its first item is the bootstrap address, and
+/// the prefill itself ends when `release` fires.
+fn prefill_bootstrap_response(release: Arc<Notify>) -> MockResponseFn {
+    Box::new(move |_req, ctx| {
+        let release = release.clone();
+        let stream = async_stream::stream! {
+            yield Annotated::from_data(LLMEngineOutput {
+                disaggregated_params: Some(Box::new(serde_json::json!({
+                    "bootstrap_host": "prefill", "bootstrap_port": 1, "bootstrap_room": 7,
+                }))),
+                ..Default::default()
+            });
+            release.notified().await;
+        };
+        Ok(ResponseStream::new(Box::pin(stream), ctx))
+    })
+}
+
+#[tokio::test]
+async fn disaggregated_events_carry_both_legs_and_their_times() {
+    use dynamo_kv_router::plugins::request_classifier::FinishReason as Finish;
+
+    let handoff: MockResponseFn = Box::new(|_req, ctx| {
+        let mut output = LLMEngineOutput {
+            token_ids: vec![1],
+            disaggregated_params: Some(Box::new(serde_json::json!({"ctx_request_id": 42}))),
+            ..LLMEngineOutput::length()
+        };
+        output.completion_usage = Some(
+            serde_json::from_value(serde_json::json!({
+                "prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4,
+                "prompt_tokens_details": {"cached_tokens": 2},
+            }))
+            .unwrap(),
+        );
+        let output = Annotated::from_data(output);
+        Ok(ResponseStream::new(
+            Box::pin(stream::once(async move { output })),
+            ctx,
+        ))
+    });
+    let bootstrap_release = Arc::new(Notify::new());
+    bootstrap_release.notify_one();
+    // A decode router that picks no rank reports none.
+    for (namespace, decode_mode, prefill, cached, prefill_done_first, dp_rank) in [
+        (
+            "test-events-handoff",
+            RouterMode::KV,
+            handoff,
+            Some(2),
+            true,
+            Some(0),
+        ),
+        (
+            "test-events-bootstrap",
+            RouterMode::RoundRobin,
+            prefill_bootstrap_response(bootstrap_release),
+            None,
+            false,
+            None,
+        ),
+    ] {
+        let (events, mut received) = mpsc::unbounded_channel();
+        let decode_output = Annotated::from_data(LLMEngineOutput {
+            token_ids: vec![40, 41],
+            ..LLMEngineOutput::length()
+        });
+        let fixture = DisaggFixture::new(
+            namespace,
+            decode_mode,
+            Box::new(RawEvents {
+                events,
+                due_in: None,
+            }),
+            ScriptedDispatch::new(vec![prefill]),
+            ScriptedDispatch::new(vec![decode_stream_response(vec![decode_output])]),
+        )
+        .await;
+        let started = tokio::time::Instant::now();
+        let stream = fixture
+            .run("req", test_request(vec![1, 2, 3]))
+            .await
+            .unwrap();
+        assert_eq!(stream.collect::<Vec<_>>().await.len(), 1, "{namespace}");
+
+        let seen = events_until_terminal(&mut received).await;
+        let prefill_worker = WorkerWithDpRank::new(fixture.prefill_worker_id, 0);
+        assert_eq!(seen.len(), 5, "{namespace}: {seen:?}");
+        assert!(
+            matches!(seen[0], ClassifyEvent::Sent { worker, disaggregated: true, .. }
+                if worker == prefill_worker),
+            "{namespace}: {seen:?}"
+        );
+        let (prefill_done, decode_sent) = if prefill_done_first {
+            (&seen[1], &seen[2])
+        } else {
+            (&seen[2], &seen[1])
+        };
+        assert!(
+            matches!(prefill_done, ClassifyEvent::PrefillDone { worker, engine_cached_tokens, .. }
+                if *worker == prefill_worker && *engine_cached_tokens == cached),
+            "{namespace}: {seen:?}"
+        );
+        assert!(
+            matches!(decode_sent, ClassifyEvent::DecodeSent { worker_id, dp_rank: rank, .. }
+                if *worker_id != fixture.prefill_worker_id && *rank == dp_rank),
+            "{namespace}: {seen:?}"
+        );
+        assert!(matches!(seen[3], ClassifyEvent::Responding { .. }));
+        assert!(
+            matches!(
+                seen[4],
+                ClassifyEvent::Completed {
+                    finish_reason: Some(Finish::Length),
+                    ..
+                }
+            ),
+            "{namespace}: {seen:?}"
+        );
+        assert!(seen[0].at() >= started);
+        for event in &seen[1..4] {
+            assert!(event.at() >= seen[0].at(), "{namespace}: {seen:?}");
+            assert!(event.at() <= seen[4].at(), "{namespace}: {seen:?}");
+        }
+    }
+}
+
+/// The router's refusal at a passed queue deadline is told apart from a client's cancel and
+/// from a failure.
+#[tokio::test]
+async fn a_passed_queue_deadline_aborts_with_its_own_reason() {
+    let (events, mut received) = mpsc::unbounded_channel();
+    let prefill_dispatch = ScriptedDispatch::new(vec![]);
+    let fixture = DisaggFixture::new(
+        "test-events-deadline",
+        RouterMode::KV,
+        Box::new(RawEvents {
+            events,
+            due_in: Some(Duration::ZERO),
+        }),
+        prefill_dispatch.clone(),
+        ScriptedDispatch::new(vec![]),
+    )
+    .await;
+
+    assert!(
+        fixture
+            .run("req-late", test_request(vec![1, 2, 3]))
+            .await
+            .is_err()
+    );
+    assert_eq!(prefill_dispatch.calls(), 0);
+    let seen = events_until_terminal(&mut received).await;
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [ClassifyEvent::Aborted {
+                reason: AbortReason::QueueDeadline,
+                worker: None,
+                error: Some(_),
+                ..
+            }]
+        ),
+        "{seen:?}"
     );
 }

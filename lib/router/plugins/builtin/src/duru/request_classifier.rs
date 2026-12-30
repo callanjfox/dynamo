@@ -858,6 +858,8 @@ mod tests {
                 request_id: "id".into(),
                 worker: None,
                 error: None,
+                reason: AbortReason::Dropped,
+                at: Instant::now(),
             })
             .await;
         assert!(classifier.tracked_requests.is_empty());
@@ -901,20 +903,27 @@ mod tests {
             ClassifyEvent::Responding {
                 request_id: "tracked".into(),
                 worker,
+                at: Instant::now(),
             },
             ClassifyEvent::Sent {
                 request_id: "sessionless".into(),
                 worker,
+                disaggregated: false,
+                at: Instant::now(),
             },
             ClassifyEvent::Completed {
                 request_id: "sessionless".into(),
                 worker,
                 context_tokens: None,
+                finish_reason: None,
+                at: Instant::now(),
             },
             ClassifyEvent::Aborted {
                 request_id: "unknown".into(),
                 worker: None,
                 error: None,
+                reason: AbortReason::Dropped,
+                at: Instant::now(),
             },
         ] {
             classifier.on_event(event).await;
@@ -925,6 +934,8 @@ mod tests {
                 request_id: "tracked".into(),
                 worker,
                 context_tokens: None,
+                finish_reason: None,
+                at: Instant::now(),
             })
             .await;
         assert_eq!(calls.load(Ordering::Relaxed), 2);
@@ -934,6 +945,8 @@ mod tests {
                 request_id: "tracked".into(),
                 worker: None,
                 error: None,
+                reason: AbortReason::Dropped,
+                at: Instant::now(),
             })
             .await;
         assert_eq!(calls.load(Ordering::Relaxed), 2);
@@ -1305,6 +1318,8 @@ mod tests {
             .on_event(ClassifyEvent::Sent {
                 request_id: "a".into(),
                 worker: WorkerWithDpRank::new(1, 0),
+                disaggregated: false,
+                at: Instant::now(),
             })
             .await;
         reply
@@ -1483,6 +1498,8 @@ mod tests {
                 request_id: "a".into(),
                 worker,
                 context_tokens: Some(171),
+                finish_reason: None,
+                at: Instant::now(),
             })
             .await;
         gate.prepare(&|_, _| true, &mut |_, _, _| true);
@@ -1524,6 +1541,8 @@ mod tests {
                 request_id: "first".into(),
                 worker: WorkerWithDpRank::new(1, 0),
                 context_tokens: Some(48),
+                finish_reason: None,
+                at: Instant::now(),
             })
             .await;
         let after_first = classifier
@@ -1540,6 +1559,8 @@ mod tests {
                 request_id: "queued".into(),
                 worker: None,
                 error: None,
+                reason: AbortReason::Dropped,
+                at: Instant::now(),
             })
             .await;
         // Both intervals count once, including the interval spent only in the queue.
@@ -1600,6 +1621,8 @@ mod tests {
                 request_id: "b1".into(),
                 worker: WorkerWithDpRank::new(1, 0),
                 context_tokens: Some(48),
+                finish_reason: None,
+                at: Instant::now(),
             })
             .await;
         tokio::time::advance(Duration::from_secs(60)).await;

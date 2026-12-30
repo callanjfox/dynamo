@@ -593,6 +593,15 @@ pub fn request_classifier_context(
     dynamo_admission::host::request_classifier_context(block_size, workers)
 }
 
+/// `context` with the time read from `now`, so a test steps the classifier's time and calls
+/// `tick` itself.
+pub fn with_clock(
+    context: RequestClassifierContext,
+    now: impl Fn() -> tokio::time::Instant + Send + Sync + 'static,
+) -> RequestClassifierContext {
+    dynamo_admission::host::with_clock(context, now)
+}
+
 /// A progress reading paired with its host-side updater, for tests that advance a request's
 /// observed context tokens while it is in flight.
 pub fn request_progress_pair(context_tokens: usize) -> (RequestProgress, RequestProgressUpdater) {

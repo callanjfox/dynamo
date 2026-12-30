@@ -88,13 +88,13 @@ fn classify_response_item_separates_terminal_failures_from_healthy_frames() {
     output.finish_reason = Some(FinishReason::Error("decode failed".to_string()));
     assert!(matches!(
         outcome(&output),
-        ResponseItemOutcome::DrainableTerminal
+        ResponseItemOutcome::DrainableTerminal(AbortReason::Error)
     ));
 
     output.finish_reason = Some(FinishReason::Cancelled);
     assert!(matches!(
         outcome(&output),
-        ResponseItemOutcome::DrainableTerminal
+        ResponseItemOutcome::DrainableTerminal(AbortReason::Cancelled)
     ));
 
     output.finish_reason = Some(FinishReason::Length);

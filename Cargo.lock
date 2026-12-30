@@ -2371,6 +2371,7 @@ name = "dynamo-admission"
 version = "1.9.0"
 dependencies = [
  "async-trait",
+ "dynamo-error",
  "dynamo-router-protocol",
  "dynamo-session-affinity",
  "dynamo-slot-tracker",

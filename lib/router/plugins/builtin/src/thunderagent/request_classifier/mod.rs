@@ -454,6 +454,8 @@ mod tests {
             .on_event(ClassifyEvent::Sent {
                 request_id: "a1".into(),
                 worker: WorkerWithDpRank::new(1, 0),
+                disaggregated: false,
+                at: Instant::now(),
             })
             .await;
         classifier
@@ -461,6 +463,8 @@ mod tests {
                 request_id: "a1".into(),
                 worker: WorkerWithDpRank::new(1, 0),
                 context_tokens: Some(50),
+                finish_reason: None,
+                at: Instant::now(),
             })
             .await;
         assert!(wakes.load(Ordering::Relaxed) > before);

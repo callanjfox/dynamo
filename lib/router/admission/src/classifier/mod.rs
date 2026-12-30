@@ -13,13 +13,14 @@ pub use runtime::{ClassificationError, RequestClassifierRuntime, RequestLifecycl
 
 use std::error::Error;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use tokio::time::Instant;
 
 use dynamo_router_protocol::columns::WorkerInputs;
 use dynamo_router_protocol::session::SessionContext;
-use dynamo_router_protocol::worker::WorkerWithDpRank;
+use dynamo_router_protocol::worker::{WorkerId, WorkerWithDpRank};
 use dynamo_session_affinity::WorkerAffinityTarget;
 use dynamo_slot_tracker::BusyThresholds;
 use dynamo_tokens::SequenceHash;
@@ -261,16 +262,50 @@ pub type AbortCause = dyn Error + Send + Sync + 'static;
 /// plugin keying state by request id observes each lifecycle's `classify` and
 /// events in order and never receives a stale terminal event after the id's
 /// next `classify`.
+///
+/// Every event carries `at`, when the router saw the transition, on the clock of
+/// [`ClassifyRequest::ingress_at`]. Delivery lags under load, so measure a latency from `at`
+/// and not from when the event arrives: time to first token is `Responding`'s `at` minus
+/// `ingress_at`.
+///
+/// Within one attempt the order is `Sent`; in disaggregated serving `DecodeSent` and
+/// `PrefillDone`, in either order; `Responding`; then one terminal event. A retry after a
+/// migratable failure stays in the same lifecycle and starts again at `Sent`.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum ClassifyEvent {
+    /// The request was dispatched to `worker`, which runs all of it, or, when
+    /// `disaggregated`, only its prefill; `DecodeSent` then names the decode worker.
     Sent {
         request_id: String,
         worker: WorkerWithDpRank,
+        disaggregated: bool,
+        at: Instant,
     },
+    /// Disaggregated serving only: the prefill `worker` finished the prompt.
+    /// `engine_cached_tokens` is how much of the prompt its engine reused, when it says. An
+    /// engine that starts decode before prefill ends is reported here with the first output,
+    /// and `at` is then the earlier time at which prefill ended.
+    PrefillDone {
+        request_id: String,
+        worker: WorkerWithDpRank,
+        engine_cached_tokens: Option<usize>,
+        at: Instant,
+    },
+    /// Disaggregated serving only: decode was dispatched to `worker_id`. `dp_rank` is `None`
+    /// when the engine, not the router, picks the rank. A request that ends in prefill has no
+    /// `DecodeSent`.
+    DecodeSent {
+        request_id: String,
+        worker_id: WorkerId,
+        dp_rank: Option<u32>,
+        at: Instant,
+    },
+    /// The first output reached the router. `worker` is the `Sent` worker.
     Responding {
         request_id: String,
         worker: WorkerWithDpRank,
+        at: Instant,
     },
     Completed {
         request_id: String,
@@ -281,12 +316,71 @@ pub enum ClassifyEvent {
         /// rather than [`RequestProgress::context_tokens`], which is a monotonic high-water
         /// mark across attempts.
         context_tokens: Option<usize>,
+        /// Why the engine stopped, when it said. A tool call reads as
+        /// [`FinishReason::Stop`]: the frontend parses it out of the reply, see
+        /// [`RequestProgress::reply_tool_call`].
+        finish_reason: Option<FinishReason>,
+        at: Instant,
     },
     Aborted {
         request_id: String,
         worker: Option<WorkerWithDpRank>,
         error: Option<Arc<AbortCause>>,
+        reason: AbortReason,
+        at: Instant,
     },
+}
+
+impl ClassifyEvent {
+    /// When the router saw the transition, on the clock of [`ClassifyRequest::ingress_at`].
+    pub fn at(&self) -> Instant {
+        match self {
+            Self::Sent { at, .. }
+            | Self::PrefillDone { at, .. }
+            | Self::DecodeSent { at, .. }
+            | Self::Responding { at, .. }
+            | Self::Completed { at, .. }
+            | Self::Aborted { at, .. } => *at,
+        }
+    }
+}
+
+/// Why the engine stopped a completed reply. A reply the engine cancelled or failed ends with
+/// [`ClassifyEvent::Aborted`] instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum FinishReason {
+    /// End of sequence, a stop token, or a stop string.
+    Stop,
+    /// The output-length limit.
+    Length,
+    /// A content filter.
+    ContentFilter,
+}
+
+/// Why a request ended without completing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum AbortReason {
+    /// The client cancelled the request or went away, or the engine reported it cancelled.
+    Cancelled,
+    /// The router refused the request: its queue deadline passed before it was dispatched.
+    QueueDeadline,
+    /// An error ended the request, in classification, dispatch, or the reply.
+    Error,
+    /// The router dropped the request without an outcome, as at shutdown.
+    Dropped,
+}
+
+impl AbortReason {
+    pub(crate) fn from_error(error: Option<&AbortCause>) -> Self {
+        match error {
+            None => Self::Dropped,
+            Some(error) if dynamo_error::request_was_cancelled(error) => Self::Cancelled,
+            Some(error) if dynamo_error::request_deadline_exceeded(error) => Self::QueueDeadline,
+            Some(_) => Self::Error,
+        }
+    }
 }
 
 /// Opt-in request-signal groups a [`RequestClassifier`] can declare through
@@ -381,6 +475,26 @@ pub trait RequestClassifier: Send + 'static {
     }
 
     async fn on_event(&mut self, _event: ClassifyEvent) {}
+
+    /// The longest time the host lets pass between two [`Self::tick`] calls, read once at
+    /// install. `None`, the default, means the classifier has no work of its own: the host then
+    /// calls neither `tick` nor [`Self::next_wakeup`].
+    fn tick_interval(&self) -> Option<Duration> {
+        None
+    }
+
+    /// Do the work that no request brings, such as letting a hold expire, sweeping idle state,
+    /// or moving a limit. It runs under the same lock as [`Self::classify`], so it must not
+    /// wait. The time is [`RequestClassifierContext::now`]. A tick that frees a held request
+    /// wakes the queue through [`DispatchRecheck::notify`].
+    fn tick(&mut self) {}
+
+    /// When the next [`Self::tick`] is needed, if before [`Self::tick_interval`] runs out. The
+    /// host asks after every `classify`, `on_event` and `tick`, so this must be cheap. A time
+    /// that is not after the last tick is ignored: that tick was the wake-up.
+    fn next_wakeup(&self) -> Option<Instant> {
+        None
+    }
 
     /// The classifier's dispatch gate, read once at install. With a gate installed, the router
     /// asks it about each queue head before dispatch and keeps a held head queued. Key the lane

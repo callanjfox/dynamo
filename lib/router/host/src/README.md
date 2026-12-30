@@ -138,7 +138,7 @@ Successful consumption adds no cleanup wait.
   difference: an error item does not report `Responding`, where decode's monitor reports it
   for any first item. An error that migration can retry parks the lifecycle instead. A
   prefill that finishes the whole request completes the lifecycle directly.
-- No event names a decode worker. `Sent`, `Responding` and `Completed` name the prefill
+- Only `DecodeSent` names a decode worker. `Sent`, `Responding` and `Completed` name the prefill
   worker, also while a decode worker streams the response, and `Aborted` names it when one
   was selected. The classifier's worker view and its gate's targets are prefill workers.
 - A retry is not classified again, and `PrefillRouter` resumes its parked lifecycle on

@@ -11,6 +11,7 @@ use tokio::sync::{OwnedSemaphorePermit, watch};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
+use dynamo_admission::AbortReason;
 use dynamo_runtime::{
     engine::AsyncEngineContext,
     error::{DynamoError, ErrorClass, ErrorType, match_error_chain},
@@ -30,6 +31,7 @@ use crate::{
     routing_host::{
         PrefillDispatch, ResponseItemOutcome, cancelled_error, classification_failure,
         classifier_abort_error, classifier_failure_response, classify_response_item,
+        observe_response_item,
     },
     session_affinity::{AffinityTarget, SessionAffinityMode},
     worker_set_target::{RouterTargetState, WorkerSetTarget, WorkerSetTargetId},
@@ -41,7 +43,7 @@ use dynamo_frontend_protocols::{
     nvext::{SESSION_AFFINITY_CONTEXT_KEY, SessionAffinityId},
     request_state::{
         migration::{MigrationState, owned_abort_error},
-        tracker::RequestPhase,
+        tracker::{RequestPhase, RequestTracker},
     },
     worker::{
         llm_backend::{LLMEngineOutput, PreprocessedRequest},
@@ -823,6 +825,29 @@ struct RemotePrefill {
     completion: Option<PrefillTask>,
     backend_priority: Option<i32>,
     policy_class: Option<String>,
+    /// Prompt tokens the prefill engine reused, when prefill has ended and the engine said.
+    engine_cached_tokens: Option<usize>,
+}
+
+fn engine_cached_tokens(
+    details: Option<&dynamo_protocols::types::PromptTokensDetails>,
+) -> Option<usize> {
+    details?.cached_tokens.map(|tokens| tokens as usize)
+}
+
+/// Reports the end of an attempt's prefill leg to the classifier, at the time the router
+/// received the prefill result.
+fn report_prefill_done(
+    lifecycle: &mut dynamo_scheduler::host::RequestLifecycle,
+    tracker: &RequestTracker,
+    engine_cached_tokens: Option<usize>,
+) {
+    lifecycle.prefill_done(
+        engine_cached_tokens,
+        tracker
+            .prefill_complete_time()
+            .map(tokio::time::Instant::from_std),
+    );
 }
 
 /// `migration_state` is the request's, or `None` when the request may not be replayed.
@@ -841,29 +866,11 @@ fn park_or_abort_lifecycle(
         lifecycle.prepare_retry();
         state.store_request_lifecycle(lifecycle);
     } else {
-        lifecycle.abort(error.map(owned_abort_error));
-    }
-}
-
-fn observe_response_tokens(
-    lifecycle: &mut dynamo_scheduler::host::RequestLifecycle,
-    item: &Annotated<LLMEngineOutput>,
-) {
-    let Some(data) = item.data.as_ref() else {
-        return;
-    };
-    lifecycle.observe_output_tokens(data.token_ids.len());
-    // As on the decode path: the first choice's token IDs, for a classifier that asked for
-    // output tokens.
-    if data.index.unwrap_or(0) == 0 && !data.token_ids.is_empty() {
-        lifecycle.observe_output_token_ids(&data.token_ids);
-    }
-    if let Some(usage) = data.completion_usage.as_ref() {
-        lifecycle.observe_mm_usage(
-            usage.prompt_tokens as usize,
-            usage.completion_tokens as usize,
-        );
-        lifecycle.observe_context_tokens(usage.total_tokens as usize);
+        match error {
+            Some(error) => lifecycle.abort(Some(owned_abort_error(error))),
+            // A failed response item can say so without carrying an error.
+            None => lifecycle.abort_without_error(AbortReason::Error),
+        }
     }
 }
 
@@ -879,9 +886,10 @@ struct LifecycleStream {
     /// `None` once the lifecycle has ended.
     lifecycle: Option<Box<dynamo_scheduler::host::RequestLifecycle>>,
     migration_state: Option<MigrationState>,
+    tracker: Option<Arc<RequestTracker>>,
     /// Decode withholds a failed terminal frame until its stream ends, so one that is still
-    /// the last frame at the end of the stream ended the request.
-    failed_terminal: bool,
+    /// the last frame at the end of the stream ended the request, for this reason.
+    failed_terminal: Option<AbortReason>,
 }
 
 impl futures::Stream for LifecycleStream {
@@ -899,12 +907,15 @@ impl futures::Stream for LifecycleStream {
         let Some(item) = std::task::ready!(this.response_stream.poll_next_unpin(cx)) else {
             // Decode ends its stream when the request is stopped, so a stop arrives here as
             // the end of the stream and must not count as a completion.
-            let completed = !this.failed_terminal && !this.context.is_stopped();
+            let aborted = this
+                .context
+                .is_stopped()
+                .then_some(AbortReason::Cancelled)
+                .or(this.failed_terminal);
             if let Some(mut lifecycle) = this.lifecycle.take() {
-                if completed {
-                    lifecycle.complete();
-                } else {
-                    lifecycle.abort(None);
+                match aborted {
+                    None => lifecycle.complete(),
+                    Some(reason) => lifecycle.abort_without_error(reason),
                 }
             }
             return std::task::Poll::Ready(None);
@@ -913,17 +924,23 @@ impl futures::Stream for LifecycleStream {
         // An error item is not a response: when background prefill fails, the hop builds one
         // for an attempt whose decode may have produced nothing.
         if !matches!(outcome, ResponseItemOutcome::Failed) {
+            // Decode output proves that a prefill still observed in the background has ended.
+            if lifecycle.awaits_prefill_done()
+                && let Some(tracker) = this.tracker.as_deref()
+            {
+                report_prefill_done(lifecycle, tracker, None);
+            }
             lifecycle.responding();
         }
-        observe_response_tokens(lifecycle, &item);
+        observe_response_item(lifecycle, &item);
         match outcome {
             ResponseItemOutcome::Failed => park_or_abort_lifecycle(
                 this.lifecycle.take(),
                 this.migration_state.as_ref(),
                 item.error.as_ref().map(|error| error as _),
             ),
-            ResponseItemOutcome::DrainableTerminal => this.failed_terminal = true,
-            ResponseItemOutcome::Healthy => this.failed_terminal = false,
+            ResponseItemOutcome::DrainableTerminal(reason) => this.failed_terminal = Some(reason),
+            ResponseItemOutcome::Healthy => this.failed_terminal = None,
         }
         std::task::Poll::Ready(Some(item))
     }
@@ -933,6 +950,7 @@ fn observe_classifier_lifecycle(
     response_stream: ManyOut<Annotated<LLMEngineOutput>>,
     lifecycle: Box<dynamo_scheduler::host::RequestLifecycle>,
     migration_state: Option<MigrationState>,
+    tracker: Option<Arc<RequestTracker>>,
 ) -> ManyOut<Annotated<LLMEngineOutput>> {
     let context = response_stream.context();
     ResponseStream::new(
@@ -941,23 +959,31 @@ fn observe_classifier_lifecycle(
             context: context.clone(),
             lifecycle: Some(lifecycle),
             migration_state,
-            failed_terminal: false,
+            tracker,
+            failed_terminal: None,
         }),
         context,
     )
 }
 
 /// Attaches `lifecycle` to the attempt that produced `result`: a response stream drives it to
-/// its end, and a dispatch that failed parks or aborts it.
+/// its end, and a dispatch that failed parks or aborts it. `tracker` names the decode worker of
+/// the attempt.
 fn drive_lifecycle(
     result: Result<ManyOut<Annotated<LLMEngineOutput>>>,
     lifecycle: Option<Box<dynamo_scheduler::host::RequestLifecycle>>,
     migration_state: Option<MigrationState>,
+    tracker: Option<Arc<RequestTracker>>,
 ) -> Result<ManyOut<Annotated<LLMEngineOutput>>> {
     match result {
         Ok(response_stream) => Ok(match lifecycle {
-            Some(lifecycle) => {
-                observe_classifier_lifecycle(response_stream, lifecycle, migration_state)
+            Some(mut lifecycle) => {
+                if let Some(decode) = tracker.as_ref().map(|tracker| tracker.workers().decode)
+                    && let Some(worker_id) = decode.id
+                {
+                    lifecycle.decode_sent(worker_id, decode.dp_rank);
+                }
+                observe_classifier_lifecycle(response_stream, lifecycle, migration_state, tracker)
             }
             None => response_stream,
         }),
@@ -1008,10 +1034,12 @@ impl PrefillRouter {
             .migration_state
             .clone()
             .filter(|_| crate::lora_routing::allows_replay(&request));
+        // No prefill leg was sent, so there are no legs to report from the tracker.
         drive_lifecycle(
             next.generate(request).await,
             Some(lifecycle),
             migration_state,
+            None,
         )
     }
 
@@ -1111,7 +1139,7 @@ impl PrefillRouter {
                 && let (Some(lc), Some(worker)) =
                     (request_lifecycle.as_mut(), selected_prefill_worker)
             {
-                lc.sent(worker);
+                lc.prefill_sent(worker);
             }
             self.finish_prefill_dispatch(&req, dispatched, prefill_phase_barrier)
                 .await
@@ -1123,6 +1151,7 @@ impl PrefillRouter {
             completion,
             backend_priority,
             policy_class,
+            engine_cached_tokens,
         } = match prefill_result {
             Ok(remote) => remote,
             Err(error) => {
@@ -1139,6 +1168,13 @@ impl PrefillRouter {
                             classifier_error,
                         ));
                     }
+                    // `PrefillError::Cancelled` has no class for the abort reason to follow.
+                    if matches!(
+                        classify_prefill_dispatch_error(error.as_ref()),
+                        PrefillDispatchErrorClass::Cancelled
+                    ) {
+                        lc.abort_without_error(AbortReason::Cancelled);
+                    }
                     park_or_abort_lifecycle(
                         Some(lc),
                         lifecycle_retry_state.as_ref(),
@@ -1150,6 +1186,12 @@ impl PrefillRouter {
             }
         };
 
+        if completion.is_none()
+            && let Some(lifecycle) = request_lifecycle.as_mut()
+        {
+            report_prefill_done(lifecycle, &tracker, engine_cached_tokens);
+        }
+
         let outcome = match outcome {
             PrefillOutcome::Terminal { output } => {
                 if let Some(mut lifecycle) = request_lifecycle {
@@ -1157,7 +1199,7 @@ impl PrefillRouter {
                     if !matches!(outcome, ResponseItemOutcome::Failed) {
                         lifecycle.responding();
                     }
-                    observe_response_tokens(&mut lifecycle, &output);
+                    observe_response_item(&mut lifecycle, &output);
                     match outcome {
                         ResponseItemOutcome::Failed => {
                             park_or_abort_lifecycle(
@@ -1166,8 +1208,8 @@ impl PrefillRouter {
                                 output.error.as_ref().map(|error| error as _),
                             );
                         }
-                        ResponseItemOutcome::DrainableTerminal => {
-                            lifecycle.abort(None);
+                        ResponseItemOutcome::DrainableTerminal(reason) => {
+                            lifecycle.abort_without_error(reason);
                         }
                         ResponseItemOutcome::Healthy => {
                             lifecycle.complete();
@@ -1240,7 +1282,12 @@ impl PrefillRouter {
             }
             None => decode.await,
         };
-        drive_lifecycle(decode_result, request_lifecycle, lifecycle_retry_state)
+        drive_lifecycle(
+            decode_result,
+            request_lifecycle,
+            lifecycle_retry_state,
+            Some(tracker),
+        )
     }
 
     async fn dispatch_prefill(
@@ -1304,6 +1351,7 @@ impl PrefillRouter {
             state.store_prefill_release(Box::new(booking));
         }
         let tracker = request.tracker.clone();
+        let mut reused_tokens = None;
         let (outcome, completion) = if let Some(bootstrap_info) = prepared.bootstrap_info {
             let completion = self.spawn_prefill_task(stream, tracker, prefill_phase_barrier);
             (
@@ -1322,6 +1370,7 @@ impl PrefillRouter {
                     worker_link,
                     completion,
                 } => {
+                    reused_tokens = engine_cached_tokens(result.prompt_tokens_details.as_ref());
                     let outcome = match extract_bootstrap_info(&result.disaggregated_params) {
                         Some(bootstrap_info) => PrefillOutcome::Bootstrap {
                             bootstrap_info,
@@ -1337,6 +1386,13 @@ impl PrefillRouter {
                     (outcome, completion)
                 }
                 PrefillCompletion::Terminal { output } => {
+                    reused_tokens = engine_cached_tokens(
+                        output
+                            .data
+                            .as_ref()
+                            .and_then(|data| data.completion_usage.as_ref())
+                            .and_then(|usage| usage.prompt_tokens_details.as_ref()),
+                    );
                     (PrefillOutcome::Terminal { output }, None)
                 }
             }
@@ -1347,6 +1403,7 @@ impl PrefillRouter {
             completion,
             backend_priority,
             policy_class,
+            engine_cached_tokens: reused_tokens,
         })
     }
 }

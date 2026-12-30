@@ -26,10 +26,10 @@ mod profile;
 mod queue;
 
 pub use classifier::{
-    AbortCause, ClassificationError, ClassificationOverrides, ClassifyEvent, ClassifyRequest,
-    DispatchDecision, DispatchGate, DispatchHead, DispatchRecheck, RequestClassifier,
-    RequestClassifierContext, RequestClassifierError, RequestClassifierRuntime, RequestInputs,
-    RequestLifecycle, RequestProgress, RequestProgressUpdater,
+    AbortCause, AbortReason, ClassificationError, ClassificationOverrides, ClassifyEvent,
+    ClassifyRequest, DispatchDecision, DispatchGate, DispatchHead, DispatchRecheck, FinishReason,
+    RequestClassifier, RequestClassifierContext, RequestClassifierError, RequestClassifierRuntime,
+    RequestInputs, RequestLifecycle, RequestProgress, RequestProgressUpdater,
 };
 pub use lane_key::LaneKey;
 pub use profile::{

@@ -58,6 +58,17 @@ pub fn request_classifier_context(
     RequestClassifierContext::with_shared_block_size(block_size, workers)
 }
 
+/// `context` with the time read from `now` instead of the tokio clock, for a host that drives
+/// time itself, as a replay does. Such a host also calls the classifier's
+/// `RequestClassifier::tick`. A plugin's tests use
+/// `dynamo_kv_router::plugins::testing::with_clock`.
+pub fn with_clock(
+    context: RequestClassifierContext,
+    now: impl Fn() -> Instant + Send + Sync + 'static,
+) -> RequestClassifierContext {
+    context.with_clock(now)
+}
+
 /// The view of one queue head a dispatch gate reads, over the facts of the queued request.
 /// The queue builds one per head it asks the gate about.
 pub fn dispatch_head<'a>(

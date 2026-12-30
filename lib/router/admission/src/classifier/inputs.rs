@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use dynamo_router_protocol::columns::WorkerInfo;
+use tokio::time::Instant;
 
 /// Cached discovery inputs for one router. Workers appear and disappear as the
 /// host processes registration updates; this does not probe worker health.
@@ -12,6 +13,8 @@ use dynamo_router_protocol::columns::WorkerInfo;
 pub struct RequestClassifierContext {
     block_size: Arc<AtomicU32>,
     workers: Arc<dyn Fn() -> Vec<WorkerInfo> + Send + Sync>,
+    /// Replaces the tokio clock, when the host drives time.
+    clock: Option<Arc<dyn Fn() -> Instant + Send + Sync>>,
 }
 
 impl RequestClassifierContext {
@@ -31,7 +34,14 @@ impl RequestClassifierContext {
         Self {
             block_size,
             workers: Arc::new(workers),
+            clock: None,
         }
+    }
+
+    /// The host's way to drive time: see `host::with_clock`.
+    pub(crate) fn with_clock(mut self, now: impl Fn() -> Instant + Send + Sync + 'static) -> Self {
+        self.clock = Some(Arc::new(now));
+        self
     }
 
     /// The KV block size of the workers this context reports. A host that keeps one
@@ -44,6 +54,13 @@ impl RequestClassifierContext {
     pub fn workers(&self) -> Vec<WorkerInfo> {
         (self.workers)()
     }
+
+    /// The time the host runs on: the clock of `ClassifyRequest::ingress_at` and of
+    /// `ClassifyEvent::at`. A classifier that times its decisions reads it here and not from
+    /// `Instant::now`, so that a test or a replay can drive its time.
+    pub fn now(&self) -> Instant {
+        self.clock.as_ref().map_or_else(Instant::now, |now| now())
+    }
 }
 
 impl std::fmt::Debug for RequestClassifierContext {
@@ -52,5 +69,23 @@ impl std::fmt::Debug for RequestClassifierContext {
             .debug_struct("RequestClassifierContext")
             .field("block_size", &self.block_size())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn time_follows_the_host_clock_and_else_tokio() {
+        let context = RequestClassifierContext::new(16, Vec::new);
+        let start = context.now();
+        tokio::time::advance(Duration::from_secs(1)).await;
+        assert_eq!(context.now(), start + Duration::from_secs(1));
+
+        let driven = context.with_clock(move || start + Duration::from_secs(60));
+        assert_eq!(driven.clone().now(), start + Duration::from_secs(60));
     }
 }
