@@ -12,7 +12,7 @@ use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use dynamo_admission::AbortReason;
-use dynamo_router_protocol::worker_type::WorkerType;
+use dynamo_router_protocol::{worker::WorkerWithDpRank, worker_type::WorkerType};
 use dynamo_runtime::{
     engine::AsyncEngineContext,
     error::{DynamoError, ErrorClass, ErrorType, match_error_chain},
@@ -99,6 +99,8 @@ impl PrefillLifecycleState {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PrefillDispatchErrorClass {
     Cancelled,
+    /// Refused because it was still queued at its deadline: the caller gets a 429.
+    QueueDeadline,
     AtCapacity,
     Failed,
 }
@@ -112,6 +114,8 @@ fn classify_prefill_dispatch_error(
     ) || match_error_chain(error, &[ErrorType::Cancelled], &[])
     {
         PrefillDispatchErrorClass::Cancelled
+    } else if dynamo_error::request_deadline_exceeded(error) {
+        PrefillDispatchErrorClass::QueueDeadline
     } else if match_error_chain(
         error,
         &[ErrorType::ResourceExhausted, ErrorType::WorkerOverloaded],
@@ -216,6 +220,17 @@ fn prefill_activation_pending_error(model_name: &str, namespace: &str) -> anyhow
         .into()
 }
 
+/// The prefill target was cleared while the request waited in its queue.
+fn prefill_removed_error(model_name: &str, namespace: &str) -> anyhow::Error {
+    DynamoError::builder()
+        .class(ErrorClass::WorkerUnavailable)
+        .message(format!(
+            "The prefill workers for model {model_name} in namespace {namespace} were removed while the request was queued"
+        ))
+        .build()
+        .into()
+}
+
 fn extract_bootstrap_info(params: &serde_json::Value) -> Option<BootstrapInfo> {
     let bootstrap_host = params.get("bootstrap_host")?.as_str()?.to_string();
     let bootstrap_port = u16::try_from(params.get("bootstrap_port")?.as_u64()?).ok()?;
@@ -271,6 +286,16 @@ type SharedClassifierRuntime = Arc<
     )>,
 >;
 
+/// How a request's wait in the prefill queue ended.
+enum QueueExit<T> {
+    /// Its dispatch ended, with this result.
+    Dispatched(T),
+    /// Its client left before a worker was selected.
+    ClientLeft,
+    /// Its prefill target was replaced or cleared before a worker was selected.
+    TargetReplaced,
+}
+
 /// The two pools the classifier of a `PrefillRouter` reads.
 #[derive(Default)]
 struct ClassifierPools {
@@ -324,6 +349,8 @@ impl ClassifierPools {
 /// channel.
 pub struct PrefillRouter {
     binding: ArcSwapOption<PrefillBinding>,
+    /// Changes when a binding activates and when the target is cleared.
+    binding_changes: watch::Sender<()>,
     handoff_needs_prefill: AtomicBool,
     target: Mutex<Option<WorkerSetTargetId>>,
     target_tx: Option<watch::Sender<Option<WorkerSetTarget>>>,
@@ -690,6 +717,13 @@ impl PrefillRouter {
             && has_raw_media(request)
         {
             "encode raw media"
+        } else if self.configures_request_classifier()
+            && !request
+                .migration_state
+                .as_ref()
+                .is_some_and(MigrationState::request_was_dispatched)
+        {
+            "classify the request"
         } else {
             return Ok(());
         };
@@ -1076,9 +1110,10 @@ impl PrefillRouter {
 
     /// Sends `request` to decode with no prefill hop: there is no prefill target.
     ///
-    /// Nothing classifies the request here. A retry of a request that an earlier attempt
-    /// classified still carries that attempt's lifecycle, and this router drives it from the
-    /// response stream as on the prefill path, so decode never resumes it. The attempt
+    /// Nothing classifies the request here, so with a request classifier only a retry of a
+    /// request that an earlier attempt classified comes this way. It carries that attempt's
+    /// lifecycle, and this router drives it from the response stream as on the prefill path,
+    /// so decode never resumes it. The attempt
     /// selects no prefill worker and reports no `Sent` or `Responding`; the terminal event
     /// names the worker of the classified attempt.
     async fn pass_through(
@@ -1123,19 +1158,23 @@ impl PrefillRouter {
         let prefill_phase_barrier = tracker.set_phase(RequestPhase::Prefill).await;
         handoff.check_cancellation(engine_ctx.as_ref())?;
 
-        let mut prefill_req = req.clone();
-        prefill_req.stop_conditions.max_tokens = Some(1);
-        let mut prefill_context = independent_prefill_context(prefill_req, &context)?;
-        if let Some(session_affinity) = session_affinity {
-            prefill_context.insert(
-                SESSION_AFFINITY_CONTEXT_KEY,
-                session_affinity.as_ref().clone(),
-            );
-        }
-        let prefill_engine_ctx = prefill_context.context();
+        let build_prefill_context = |req: &PreprocessedRequest, context: &Context<()>| {
+            let mut prefill_req = req.clone();
+            prefill_req.stop_conditions.max_tokens = Some(1);
+            let mut prefill_context = independent_prefill_context(prefill_req, context)?;
+            if let Some(session_affinity) = &session_affinity {
+                prefill_context.insert(
+                    SESSION_AFFINITY_CONTEXT_KEY,
+                    session_affinity.as_ref().clone(),
+                );
+            }
+            anyhow::Ok(prefill_context)
+        };
+        let mut prefill_context = build_prefill_context(&req, &context)?;
+        let mut prefill_engine_ctx = prefill_context.context();
 
         // A tracker barrier may have outlived the target or its serving generation.
-        let Some(binding) = self.binding_for_request(&req)? else {
+        let Some(mut binding) = self.binding_for_request(&req)? else {
             self.validate_passthrough(&req, requires_prefill)?;
             drop(prefill_phase_barrier);
             {
@@ -1143,18 +1182,7 @@ impl PrefillRouter {
             }
             return self.pass_through(next, context.map(|_| req)).await;
         };
-        if binding.prefill_router_mode.is_direct_routing()
-            && req
-                .routing
-                .as_ref()
-                .and_then(|r| r.prefill_worker_id)
-                .is_none()
-        {
-            anyhow::bail!(
-                "Prefill worker ID required in Direct routing mode but none found in request. \
-                 Expected prefill_worker_id to be set via x-dynamo-prefill-instance-id header by external router (e.g., EPP)."
-            );
-        }
+        check_direct_routing(&binding, &req)?;
 
         // Only a binding whose router has the classifier classifies the request, so only
         // such a binding starts a lifecycle for it and reports its prefill worker. A
@@ -1186,24 +1214,58 @@ impl PrefillRouter {
                 .filter(|_| crate::lora_routing::allows_replay(&req));
         }
 
-        let mut selected_prefill_worker = None;
+        let selected_prefill_worker = OnceLock::new();
         let prefill_result = async {
-            let dispatched = self
-                .dispatch_prefill(
-                    prefill_context,
-                    &binding,
-                    handoff,
-                    engine_ctx.clone(),
-                    &mut selected_prefill_worker,
-                )
-                .await?;
+            let dispatched = loop {
+                let dispatched = {
+                    let mut dispatch = std::pin::pin!(self.dispatch_prefill(
+                        prefill_context,
+                        &binding,
+                        handoff,
+                        engine_ctx.clone(),
+                        &selected_prefill_worker,
+                    ));
+                    // Only a classifier's gate holds a request for a reason that the old pool's
+                    // workers do not decide, so only there can it outwait its target.
+                    if binding.owns_request_classifier {
+                        // An encoder result that must be consumed keeps the request going.
+                        let client = (handoff != EncoderHandoff::MustConsume)
+                            .then_some(engine_ctx.as_ref());
+                        self.wait_in_queue(
+                            &binding,
+                            &selected_prefill_worker,
+                            client,
+                            dispatch.as_mut(),
+                        )
+                        .await
+                    } else {
+                        QueueExit::Dispatched(dispatch.await)
+                    }
+                };
+                match dispatched {
+                    QueueExit::Dispatched(dispatched) => break dispatched?,
+                    QueueExit::ClientLeft => return Err(cancelled_error(engine_ctx.id())),
+                    QueueExit::TargetReplaced => {}
+                }
+                // The lifecycle keeps the classification, so the new queue does not repeat it.
+                binding = self
+                    .binding_for_request(&req)?
+                    .ok_or_else(|| prefill_removed_error(&self.model_name, &self.namespace))?;
+                check_direct_routing(&binding, &req)?;
+                tracing::debug!(
+                    request_id = %engine_ctx.id(),
+                    "Prefill target replaced while the request was queued; queueing it for the new one"
+                );
+                prefill_context = build_prefill_context(&req, &context)?;
+                prefill_engine_ctx = prefill_context.context();
+            };
             // A lifecycle resumed on a binding without the classifier keeps the classified
             // attempt's worker.
             if binding.owns_request_classifier
                 && let (Some(lc), Some(worker)) =
-                    (request_lifecycle.as_mut(), selected_prefill_worker)
+                    (request_lifecycle.as_mut(), selected_prefill_worker.get())
             {
-                lc.prefill_sent(worker);
+                lc.prefill_sent(*worker);
             }
             self.finish_prefill_dispatch(&req, dispatched, prefill_phase_barrier)
                 .await
@@ -1221,9 +1283,9 @@ impl PrefillRouter {
             Err(error) => {
                 if let Some(mut lc) = request_lifecycle.take() {
                     if binding.owns_request_classifier
-                        && let Some(worker) = selected_prefill_worker
+                        && let Some(worker) = selected_prefill_worker.get()
                     {
-                        lc.selected(worker);
+                        lc.selected(*worker);
                     }
                     if let Some(classifier_error) = classification_failure(&error) {
                         lc.abort(Some(classifier_abort_error(classifier_error)));
@@ -1354,19 +1416,63 @@ impl PrefillRouter {
         )
     }
 
+    /// Waits for `dispatch`, a dispatch on `binding`. Until it selects a worker, it is given up
+    /// when `client` leaves, when another binding takes the place of `binding`, or when the target
+    /// is cleared. The caller then drops `dispatch`, which takes the request out of the queue.
+    /// While a new target activates, the request stays.
+    async fn wait_in_queue<T>(
+        &self,
+        binding: &Arc<PrefillBinding>,
+        selected_worker: &OnceLock<WorkerWithDpRank>,
+        client: Option<&dyn AsyncEngineContext>,
+        mut dispatch: std::pin::Pin<&mut impl Future<Output = T>>,
+    ) -> QueueExit<T> {
+        let mut changes = self.binding_changes.subscribe();
+        let client_left = async {
+            match client {
+                Some(client) => client.stopped().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::pin!(client_left);
+        loop {
+            let replaced = match self.activation_snapshot() {
+                ActivationSnapshot::Active(current) => !Arc::ptr_eq(&current, binding),
+                ActivationSnapshot::Pending => false,
+                ActivationSnapshot::Untargeted => true,
+            };
+            if replaced && selected_worker.get().is_none() {
+                return QueueExit::TargetReplaced;
+            }
+            tokio::select! {
+                biased;
+                result = dispatch.as_mut() => return QueueExit::Dispatched(result),
+                _ = &mut client_left => {
+                    if selected_worker.get().is_none() {
+                        return QueueExit::ClientLeft;
+                    }
+                    // From here on the dispatch handles the cancel itself.
+                    return QueueExit::Dispatched(dispatch.await);
+                }
+                // `self` holds the sender, so this never fails.
+                _ = changes.changed() => {}
+            }
+        }
+    }
+
     async fn dispatch_prefill(
         &self,
         prefill_context: SingleIn<PreprocessedRequest>,
         binding: &Arc<PrefillBinding>,
         handoff: EncoderHandoff,
         client: Arc<dyn AsyncEngineContext>,
-        selected_worker: &mut Option<dynamo_router_protocol::worker::WorkerWithDpRank>,
+        selected_worker: &OnceLock<WorkerWithDpRank>,
     ) -> Result<PrefillDispatch<PreparedPrefill>> {
         let prefill_ctx = prefill_context.context();
         binding
             .router
             .select_and_dispatch_prefill(prefill_context, |request, target| {
-                *selected_worker = Some(dynamo_router_protocol::worker::WorkerWithDpRank::new(
+                let _ = selected_worker.set(WorkerWithDpRank::new(
                     target.worker_id,
                     target.dp_rank.unwrap_or(0),
                 ));
@@ -1472,10 +1578,24 @@ impl PrefillRouter {
     }
 }
 
+fn check_direct_routing(binding: &PrefillBinding, request: &PreprocessedRequest) -> Result<()> {
+    let worker = request.routing.as_ref().and_then(|r| r.prefill_worker_id);
+    if binding.prefill_router_mode.is_direct_routing() && worker.is_none() {
+        anyhow::bail!(
+            "Prefill worker ID required in Direct routing mode but none found in request. \
+             Expected prefill_worker_id to be set via x-dynamo-prefill-instance-id header by external router (e.g., EPP)."
+        );
+    }
+    Ok(())
+}
+
 fn log_prefill_failure(error: &anyhow::Error) {
     match classify_prefill_dispatch_error(error.as_ref()) {
         PrefillDispatchErrorClass::Cancelled => {
             tracing::debug!(%error, "Remote prefill cancelled");
+        }
+        PrefillDispatchErrorClass::QueueDeadline => {
+            tracing::debug!(%error, "Request refused: still queued for prefill at its deadline");
         }
         PrefillDispatchErrorClass::AtCapacity => {
             tracing::warn!(%error, "request rejected by prefill worker (at capacity)");
@@ -1716,6 +1836,78 @@ mod tests {
         assert_eq!(host.requests.load(Ordering::Relaxed), 1);
     }
 
+    /// Only a retry that already left the router queue once goes to decode.
+    #[tokio::test]
+    async fn without_a_target_a_configured_classifier_refuses_what_it_has_not_seen() {
+        use dynamo_kv_router::plugins::request_classifier::{
+            ClassifyRequest, RequestClassifier, RequestClassifierError,
+        };
+        use dynamo_kv_router::plugins::worker_selection::WorkerCandidates;
+
+        struct Classifier;
+        impl RequestClassifier for Classifier {
+            fn classify(
+                &mut self,
+                request: ClassifyRequest,
+                _workers: WorkerCandidates<'_>,
+            ) -> Result<ClassifyRequest, Box<RequestClassifierError>> {
+                Ok(request)
+            }
+        }
+
+        let plugins = dynamo_kv_router::plugins::host::RouterPlugins::default()
+            .with_request_classifier(Arc::new(|_| Box::new(Classifier)));
+        let router = PrefillRouter::new_with_plugins(
+            None,
+            Arc::new(provider::TestEndpointProvider::default()),
+            RouterMode::KV,
+            false,
+            16,
+            None,
+            crate::plugins::RouterPluginBuilder::new(plugins),
+            None,
+            None,
+            SessionAffinityMode::Hard,
+            "test-model".into(),
+            "test-classifier-without-target".into(),
+            dynamo_state_sync::load::LoadThresholdHandle::new(Default::default()),
+            CancellationToken::new(),
+            None,
+        );
+        let host = Arc::new(CountingDecodeHost::default());
+        let error = router
+            .generate(SingleIn::new(inference_request()), host.clone())
+            .await
+            .expect_err("nothing would classify the request");
+        assert!(
+            match_error_chain(error.as_ref(), &[ErrorType::WorkerUnavailable], &[]),
+            "{error}"
+        );
+        assert_eq!(host.requests.load(Ordering::Relaxed), 0);
+
+        let runtime = dynamo_admission::RequestClassifierRuntime::new(
+            Box::new(Classifier),
+            CancellationToken::new(),
+        );
+        for dispatched in [false, true] {
+            let mut lifecycle = Box::new(runtime.begin_request("retry").unwrap());
+            if dispatched {
+                lifecycle.sent(WorkerWithDpRank::new(1, 0));
+            }
+            lifecycle.prepare_retry();
+            let state = MigrationState::default();
+            state.store_request_lifecycle(lifecycle);
+            let mut retry = inference_request();
+            retry.migration_state = Some(state);
+            let result = router.generate(SingleIn::new(retry), host.clone()).await;
+            assert_eq!(result.is_ok(), dispatched);
+            assert_eq!(
+                host.requests.load(Ordering::Relaxed),
+                usize::from(dispatched)
+            );
+        }
+    }
+
     #[tokio::test]
     async fn cleared_target_still_passes_through() {
         let router = fresh_decode_router();
@@ -1845,8 +2037,14 @@ mod tests {
             .message("worker at capacity")
             .build()
             .into();
+        let queue_deadline =
+            crate::map_scheduler_error(dynamo_scheduler::host::KvSchedulerError::DeadlineExceeded);
         let failed = anyhow::anyhow!("transport failed");
 
+        assert_eq!(
+            classify_prefill_dispatch_error(queue_deadline.as_ref()),
+            PrefillDispatchErrorClass::QueueDeadline
+        );
         assert_eq!(
             classify_prefill_dispatch_error(cancelled.as_ref()),
             PrefillDispatchErrorClass::Cancelled

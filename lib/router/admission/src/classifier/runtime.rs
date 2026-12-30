@@ -558,6 +558,11 @@ impl std::fmt::Debug for RequestLifecycle {
 }
 
 impl RequestLifecycle {
+    /// The worker last selected for the request, also by an earlier attempt.
+    pub fn worker(&self) -> Option<WorkerWithDpRank> {
+        self.worker
+    }
+
     pub fn selected(&mut self, worker: WorkerWithDpRank) {
         if self.phase == LifecyclePhase::Registered {
             self.worker = Some(worker);

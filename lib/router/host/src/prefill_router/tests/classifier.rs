@@ -5,6 +5,9 @@ use super::*;
 use crate::prefill_router::provider::TestEndpointProvider;
 use crate::{KvRouter, LlmDispatch};
 use dynamo_frontend_protocols::request_state::migration::MigrationState;
+use dynamo_kv_router::plugins::experimental::dispatch_gate::{
+    DispatchDecision, DispatchGate, DispatchHead,
+};
 use dynamo_kv_router::plugins::request_classifier::{
     AbortReason, ClassifyEvent, ClassifyRequest, RequestClassifier, RequestClassifierError,
     RequestInputs, RequestProgress,
@@ -1852,4 +1855,87 @@ async fn a_passed_queue_deadline_aborts_with_its_own_reason() {
         ),
         "{seen:?}"
     );
+}
+
+/// [`RawEvents`] with a gate that never lets a request go.
+struct HeldEvents(RawEvents);
+
+#[async_trait]
+impl RequestClassifier for HeldEvents {
+    fn classify(
+        &mut self,
+        request: ClassifyRequest,
+        workers: WorkerCandidates<'_>,
+    ) -> Result<ClassifyRequest, Box<RequestClassifierError>> {
+        self.0.classify(request, workers)
+    }
+
+    async fn on_event(&mut self, event: ClassifyEvent) {
+        self.0.on_event(event).await;
+    }
+
+    fn dispatch_gate(&self) -> Option<Arc<dyn DispatchGate>> {
+        struct Closed;
+        impl DispatchGate for Closed {
+            fn check(&self, _head: &DispatchHead<'_>) -> DispatchDecision {
+                DispatchDecision::Hold { until: None }
+            }
+        }
+        Some(Arc::new(Closed))
+    }
+}
+
+/// A client that leaves while the gate holds its request takes the request out of the queue,
+/// and the classifier hears of it at once.
+#[tokio::test]
+async fn a_client_that_leaves_while_its_request_is_held_aborts_it() {
+    let (events, mut received) = mpsc::unbounded_channel();
+    let prefill_dispatch = ScriptedDispatch::new(vec![]);
+    let decode_dispatch = ScriptedDispatch::new(vec![]);
+    let fixture = DisaggFixture::new(
+        "test-events-client-left",
+        RouterMode::KV,
+        Box::new(HeldEvents(RawEvents {
+            events,
+            due_in: None,
+        })),
+        prefill_dispatch.clone(),
+        decode_dispatch.clone(),
+    )
+    .await;
+
+    let request = Context::with_id_and_metadata(
+        test_request(vec![1, 2, 3]),
+        "req-left".to_string(),
+        Default::default(),
+    );
+    let client = request.context();
+    let run = fixture
+        .prefill_router
+        .generate(request, fixture.decode_host.clone());
+    tokio::pin!(run);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(100), &mut run)
+            .await
+            .is_err(),
+        "the request is held"
+    );
+    client.stop_generating();
+    let result = tokio::time::timeout(Duration::from_secs(5), run)
+        .await
+        .expect("the held request ends with its client");
+    assert!(result.is_err());
+    let seen = events_until_terminal(&mut received).await;
+    assert!(
+        matches!(
+            seen.as_slice(),
+            [ClassifyEvent::Aborted {
+                reason: AbortReason::Cancelled,
+                worker: None,
+                ..
+            }]
+        ),
+        "{seen:?}"
+    );
+    assert_eq!((prefill_dispatch.calls(), decode_dispatch.calls()), (0, 0));
 }
