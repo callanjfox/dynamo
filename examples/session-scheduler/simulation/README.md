@@ -274,12 +274,16 @@ What the expected results show:
 - **The wait limit is missed in case B at 180 s.** The longest wait of a silver user was 1.2 to 1.6 times
   the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`). At 600 s nobody was
   seated later than 1.1 times the limit.
+- **One cell of case B got worse with the change to how best-effort work starts.** In `b-wait600-s59`,
+  silver on time went from 0.942 to 0.904, and weighted output on time fell by 2.7 %. With seed 53 that output
+  rose by 0.5 %. We cannot tell a real change from the spread between runs here.
 - **In case C, silver is not seated late.** Its longest wait was 23 s and 12 s. Bronze pays for the smaller
   pool: 312 and 349 bronze users never got a seat, and 11 and 6 seats were given later than 1.1 times its
   limit of an hour.
 - **With gold close to its limit, silver waits far too long:** up to 5.0 and 4.0 times the limit. Gold met
   its goal, but in the first 20 minutes 123 and 149 gold families got a 429 at their 180 s limit. All of
-  them got a seat later.
+  those got a seat later. By the end, 1 and 17 new gold families had no seat: all of them had first tried
+  in the last minute.
 
 ## What is missing
 
