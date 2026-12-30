@@ -284,7 +284,7 @@ More DRAM, or a larger shared pool, is the most direct fix.
 
 ### Top tier does not fit
 
-The top tier alone overflows compute or KV. A `protect` tier limits its own seats so that the seated sessions stay on time. New sessions wait and, past `max_wait_s`, get 429s. The tier below it is crowded out: its seats are taken, and its waits pass its own limit. In two simulated runs of 2 hours with `gold` near its limit, 122 and 132 `gold` families got a 429 at 180 seconds in the opening rush. In one of the runs some got two or three. All retried after 2 seconds, kept their place, and got a seat, the last one 560 seconds after its first try. On an earlier build with a limit of 600 seconds nobody of `gold` was refused, and the longest wait was 430 seconds. The shorter limit needs clients that retry: one that gives up on its first 429 never gets in.
+The top tier alone overflows compute or KV. A `protect` tier limits its own seats so that the seated sessions stay on time. New sessions wait and, past `max_wait_s`, get 429s. The tier below it is crowded out: its seats are taken, and its waits pass its own limit. In two simulated runs of 2 hours with `gold` near its limit, 123 and 149 `gold` families got a 429 at 180 seconds in the first 20 minutes. All retried after 2 seconds, kept their place, and got a seat. On an earlier build with a limit of 600 seconds nobody of `gold` was refused, and the longest wait was 430 seconds. The shorter limit needs clients that retry: one that gives up on its first 429 never gets in.
 
 | Key | Effect |
 | --- | --- |

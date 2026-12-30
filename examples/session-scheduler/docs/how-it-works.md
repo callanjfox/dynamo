@@ -149,7 +149,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
 - **It does not yet use how a reply ended.** Dynamo can tell it whether a reply ended in a tool call, but it does not read that. Without pause hints from the client, a family reaches a stopping point only after 64 requests or 120 idle seconds. Our published results are with hints. On two seeds of case B in simulation, turning them off made no clear difference to `gold` or `silver`. Other cases and real clients are not measured. See [Stopping points](client-contract.md#stopping-points).
-- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 21% of the `silver` seats that rotated had lasted less than 120 seconds, and 5% no more than about 6 seconds. In case B it was 8% and 25%. Over 90% of the rotations in these four runs came from the half-limit rule.
+- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 24% of the `silver` seats that rotated had lasted less than 120 seconds, and 9% and 7% no more than about 6 seconds. In case B, 8% and 23% had lasted less than 120 seconds. Over 90% of the rotations in these four runs came from the half-limit rule.
 - **A tier near its own limit crowds out the tier below it.** Size the pool so that the top tier fits with room to spare.
 - **Large families can see late turns in a burst.** When the pool is full, a family runs only its share of turns at once, so a parent that starts many subagents waits for some of them.
 - **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 154 `bronze` families had a seat at a time, and about 20 of their turns ran. After their first answer, 34 of 240 `bronze` families waited 10 minutes or more for a turn. They also lost their seats often: 350 times, from 168 families, and a typical seat had answered 4 turns by then. 314 of these seats were taken for a waiting `silver` family, although decode and not seats held `silver` back. A new family can also be offered a free decode slot before families that already have a seat. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md).
@@ -188,7 +188,7 @@ When many new users arrive within minutes, the scheduler lets in more of them th
 
 - **When.** Most in the first 20 minutes, while the tier's seats fill for the first time.
 - **What still held.** `gold` and `silver` met their on-time goals in every run.
-- **With a limit of 600 seconds** nobody was seated later than 1.1 times the limit, on the four seeds tested (53 to 67).
+- **With a limit of 600 seconds** nobody was seated later than 1.1 times the limit, on the four seeds tested (53 to 67) with an earlier build. Seeds 53 and 59 were run again on this version, and the longest wait was 1.07 times the limit.
 - **With a slower start** there were about 90% fewer: 64 when the users arrived over 30 minutes and 54 over 60, against 582 over 10 (seeds 53 and 59 together, counted in the seat log). The late ones came when the seats first filled, not at the start. The users are drawn anew for each speed, so this is a comparison of like loads, not of the same users.
 
 **Why.** The forecast for a new family looks at how fast seats came free in the last minutes. While the seats fill for the first time that rate is too high, so the forecast is too short. This is the likely cause, not a proven one.
@@ -211,13 +211,13 @@ Build 2 made the same decisions as build 1 in the six runs that were compared: f
 
 All of these runs used policies with `budget_tokens` 8192, `long_prefill_tokens` 1024 and `adaptive` on, and a `max_wait_s` of 600 for `gold`. The example policies now have the values that their engines run, and 180 for `gold`.
 
-This version was compared with build 2 in simulation, with the old policy values and one seed (59):
+The version before the change to how best-effort work starts was compared with build 2 in simulation, with the old policy values and one seed (59):
 
 - **Cases B and C: the same requests, refusals and prices.** In case B two pairs of `silver` families gave up their seats in another order, because a pause that a client announces now counts for 24 hours at most.
-- **Case A: the same within noise.** The router asks about the sessions that wait in another order now, and that order can move a rotation by a few seconds. In case A one `bronze` family gave up its seat 8 seconds earlier. `gold` on time was 0.977 instead of 0.978, `silver` 0.976 in both, and weighted on-time output 0.2% lower. Three more orders gave one or the other of these two results.
+- **Case A: the same within noise.** The router asked about the sessions that wait in another order, and that order can move a rotation by a few seconds. In case A one `bronze` family gave up its seat 8 seconds earlier. `gold` on time was 0.977 instead of 0.978, `silver` 0.976 in both, and weighted on-time output 0.2% lower. Three more orders gave one or the other of these two results.
 - **In a live router that order is random in each process,** so two runs of one build can differ for this reason alone.
 
-With the present policy values, this version also met both goals in cases A and B (seed 59):
+With the present policy values, that version also met both goals in cases A and B (seed 59). The figures of this version are in [`expected.json`](../simulation/expected.json):
 
 | Seed 59, minutes 15 to 75 | A, old values | A, present values | B, old values | B, present values |
 | --- | --- | --- | --- | --- |
