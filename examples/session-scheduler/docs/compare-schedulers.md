@@ -41,6 +41,8 @@ So do not rank them, and do not judge them by one figure. On-time output per tie
 
 In commands, file names and tables, `m1` is the session scheduler.
 
+**The files in `simulation/schedulers/` are not complete for a live router.** `run_suite.py` adds the latency targets to `policy-classes.yaml` (`slo_ttft_ms` and `slo_itl_ms` per class) and `calibration_path` to `duru.yaml`. Without targets, the classes have no deadline to order by. After you ran a cell, its folder has the complete `policy.yaml`: use that one, with `duru-calibration.json` on the router's disk and its path corrected.
+
 Each scheduler has one policy file. Some rows of [`suites.yaml`](../simulation/suites.yaml) replace a value in it, and the table below names them. Do not tune a scheduler for one case.
 
 | Scheduler | Policy file | What is not a default, and why |

@@ -15,13 +15,13 @@ Fill in what depends on your cluster:
 
 | What | Where | Value |
 | --- | --- | --- |
-| Namespace | `kubectl config set-context --current --namespace=<namespace>` | One that has no other deployment of the scheduler |
+| Namespace | `kubectl config set-context --current --namespace=<namespace>` | One that has no other deployment of the scheduler, and no other Dynamo frontend. The manifests use fixed names, and a kustomize `namePrefix` does not rename all of them |
 | Image | `images` in the overlay's `kustomization.yaml` | `<registry>/<repository>` and `<tag>` of [your image](deployment.md#build-the-image) |
 | Model volume | `model-cache` in `kubernetes/base/deploy.yaml` | The claim that holds the model, if yours has another name |
 | Nodes | `nodeSelector` and `tolerations` in `kubernetes/base/deploy.yaml` | The labels and taints of your GB200 nodes |
 | RDMA networks | `kubernetes/components/gke-rdma`, and the device names in `kubernetes/base/deploy.yaml` and `mooncake.json` | Your network names. The component is for GKE: replace it on another platform |
-| Node of the load client | `kubernetes/load-client.yaml` | The pod has no tolerations, so it needs a node without taints, with 4 free CPUs and 16 GiB of memory. If all your nodes have taints, add `tolerations` to its `spec` |
-| Volume of the load client | `storageClassName` in `kubernetes/load-client.yaml` | `<storage-class>`, or leave it out to use the cluster's default |
+| Node of the load client | `kubernetes/load-client.yaml` | Any node with 4 free CPUs and 16 GiB of memory. The pod tolerates the usual taints of GB200 nodes. Add yours if they differ |
+| Volume of the load client | `storageClassName` in `kubernetes/load-client.yaml` | `<storage-class>`. Leave it out only if `kubectl get storageclass` marks a default, or the volume stays `Pending` |
 
 ## 1. Choose a case
 
@@ -51,7 +51,18 @@ cp simulation/inputs/schedules/b-1200-s59/* $RUN/schedule/
 
 The load client reads these files as they are. No conversion is needed.
 
-The schedule is 2 hours long. For a shorter first try, cut it. This keeps one user in ten and stops after 10 minutes. It does not fill the pool, so use it to check the steps and not to judge the scheduler. The cut also gives the users other names, so do not compare it with a simulated cell:
+The schedule is 2 hours long, and the score below reads minutes 15 to 75. To stop after 75 minutes with all users, change its end. Minutes 15 to 75 score the same:
+
+```bash
+python3 - $RUN/schedule/schedule.json <<'EOF'
+import json, sys
+schedule = json.load(open(sys.argv[1]))
+schedule["horizon_s"] = 4500
+json.dump(schedule, open(sys.argv[1], "w"))
+EOF
+```
+
+For a shorter first try, cut the users too. This keeps one user in ten and stops after 10 minutes. It does not fill the pool, so use it to check the steps and not to judge the scheduler. The cut also gives the users other names, so do not compare it with a simulated cell:
 
 ```bash
 python3 - $RUN/schedule/schedule.json <<'EOF'
@@ -81,7 +92,7 @@ kubectl kustomize --load-restrictor LoadRestrictionsNone kubernetes/overlays/2p2
   grep -c 'networking.gke.io.networks/rdma-'
 ```
 
-Then [deploy the overlay](deployment.md#deploy-on-kubernetes), and send one turn as shown there. That turn ends its own session, so it keeps no seat.
+Then [deploy the overlay](deployment.md#deploy-on-kubernetes), and send one turn as shown there. **Do all its steps.** Without step 3, the speed table, `kubectl kustomize` fails. If you install wheels at start, `requirements.vllm.txt` must be in the wheel folder too, or no container starts. That turn ends its own session, so it keeps no seat.
 
 **Start each run from a fresh deployment.** KV and seats of an earlier run change the result. Delete the deployment, wait until all its pods are gone, and apply it again. That also empties the pool, because the prefill workers lend it their memory:
 
@@ -121,9 +132,8 @@ The first turn goes out 3 minutes later, when every process has read the schedul
 | `--shard 0/4` to `3/4` | Four processes share the users. Together they send what one would. For more, change the loop and the two places with a 4 |
 | `--start-at` | One start time for all of them |
 | `--hint-noise 0` | Exact hints, as in the simulated cell. **The client's default is 0.2**, which makes each hint up to 20% wrong |
-| `--metrics-port` | Live metrics on ports 9400 to 9403, for the **Load client** row of the [dashboard](../observability/README.md#what-prometheus-must-scrape). Its panel **What agents are doing** also needs `--metrics-per-agent` |
-
-**For ThunderAgent or Duru, add `--read-timeout-seconds 7200`** to the `aiperf session-replay run` command. The client fails a request when the server sends nothing for 1,800 seconds, its default. That is just as long as ThunderAgent holds a turn, and Duru has no limit, so turns that they hold would count as failed. Use the same value for every scheduler that you compare.
+| `--read-timeout-seconds 7200` | The client fails a request when the server sends nothing for this long. **Its default, 1,800 seconds, is too short.** `bronze` may wait 3,600 seconds here, ThunderAgent holds a turn for up to 1,800, and Duru has no limit |
+| `--metrics-port` | Live metrics on ports 9400 to 9403, for the **Load client** row of the [dashboard](../observability/README.md#what-prometheus-must-scrape). Its panel **What agents are doing** needs `--metrics-per-agent`, which the manifest also sets |
 
 A turn that gets a 429 is sent again after 2 seconds, then 4, up to every 30. [The client's guide](https://github.com/callanjfox/aiperf/blob/c6bf23d7a3cfd38a5f331de17d82db382840a918/docs/tutorials/session-replay.md) has all options, the headers it sends and the format of its records.
 
@@ -148,7 +158,7 @@ kubectl logs $FRONTEND > $RUN/frontend.log
 kubectl cp ${FRONTEND#pod/}:/scheduler-logs $RUN/scheduler
 ```
 
-**Copy the scheduler's logs before you delete the deployment.** They are gone with the pod. In a simulated run of case B they were about 280 MB. If a copy breaks off, compress the files in the pod first.
+**Copy the scheduler's logs before you delete the deployment.** They are gone with the pod, also when it restarts on another node. For a run you cannot repeat, change the `scheduler-logs` volume in `kubernetes/components/scheduler-logs/patch-dgd.yaml` to one of your own claims. In a simulated run of case B they were about 280 MB. If a copy breaks off, compress the files in the pod first.
 
 The folder now has the names that a simulated cell has: `policy.yaml`, `schedule/`, `requests.jsonl`, `refusals.jsonl` and `scheduler/`.
 

@@ -11,7 +11,9 @@ metadata:
   name: load-client
 spec:
   accessModes: [ReadWriteOnce]
-  # storageClassName: <storage-class>   # leave it out for the cluster's default
+  # Leave this out only if your cluster has a default class: `kubectl get storageclass` marks it.
+  # Without either, the volume stays Pending.
+  # storageClassName: <storage-class>
   resources:
     requests: {storage: 20Gi}
 ---
@@ -22,6 +24,10 @@ metadata:
   labels: {app: load-client}
 spec:
   restartPolicy: Never
+  # The taints of GB200 nodes. The client needs no GPU and runs on x86 or Arm.
+  tolerations:
+  - {key: kubernetes.io/arch, operator: Exists, effect: NoSchedule}
+  - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
   containers:
   - name: main
     image: python:3.12
@@ -41,9 +47,10 @@ spec:
         aiperf session-replay run schedule/schedule.json \
           --url "$FRONTEND" --model "$MODEL" \
           --hint-noise "$HINT_NOISE" \
+          --read-timeout-seconds 7200 \
           --shard $i/4 --start-at $START_AT \
           --output-prefix client/run.$i \
-          --metrics-port 940$i --metrics-policy policy.yaml > client/run.$i.log 2>&1 &
+          --metrics-port 940$i --metrics-policy policy.yaml --metrics-per-agent > client/run.$i.log 2>&1 &
         pids+=($!)
       done
       failed=0
