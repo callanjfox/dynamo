@@ -870,6 +870,9 @@ pub(crate) struct OfflineReplayRouter {
     kv_transfer_gate_warned: bool,
     /// The engines share one host pool that the router reads as a shared cache.
     shared_pool: bool,
+    /// The worker inputs whose resources a live router of this role starts, fixed at startup:
+    /// the selection's and its hint policies', and not the request classifier's.
+    prepare_inputs: WorkerInputs,
     /// The cached prefix of a request that waited this long is read again as it leaves the
     /// queue. `None` keeps what it was at arrival.
     overlap_refresh_after: Option<Duration>,
@@ -1389,6 +1392,7 @@ impl OfflineReplayRouter {
             sends_kv_fetch_hints,
             kv_transfer_gate_warned: false,
             shared_pool,
+            prepare_inputs: role.inputs,
             overlap_refresh_after: None,
             worker_type,
             classifier: None,
@@ -1512,8 +1516,12 @@ impl OfflineReplayRouter {
         if !self.shared_pool {
             return None;
         }
-        let device = &tiered.device.overlap_scores.scores;
         let host = tiered.lower_tier.remove(&StorageTier::HostPinned);
+        // As in production, a selection that does not read the cache has no shared cache client.
+        if !self.prepare_inputs.contains(WorkerInputs::CACHE) {
+            return None;
+        }
+        let device = &tiered.device.overlap_scores.scores;
         let hits = host.map(|host| host.hits).unwrap_or_default();
         let ranks = self.workers_with_configs.keys().flat_map(|&worker_id| {
             (0..self.dp_size).map(move |rank| WorkerWithDpRank::new(worker_id, rank))
@@ -1954,7 +1962,10 @@ impl OfflineReplayRouter {
     }
 
     pub(crate) fn on_kv_events(&mut self, events: Vec<RouterEvent>) -> Result<RouterEffects> {
-        self.indexer.apply_events(events)?;
+        // As in production, a role whose policies do not read the KV index has none.
+        if self.prepare_inputs.reads_kv_index() {
+            self.indexer.apply_events(events)?;
+        }
         Ok(RouterEffects::default())
     }
 
@@ -2730,7 +2741,7 @@ mod tests {
         KvReplayMetadata, KvRouterPlacement, OfflineReplayRouter, ReplayRequestHashes,
         RouterEventBatch, SyncReplayIndexer, WorkerAdmission,
     };
-    use crate::common::protocols::{DirectRequest, MockerConfig};
+    use crate::common::protocols::{DirectRequest, MockerConfig, NativeHostOffloadConfig};
     use crate::replay::ReplayPrefillLoadEstimator;
     use crate::replay::router_shared::replay_cache_owner;
     use aisim_core::replay::{
@@ -5247,6 +5258,54 @@ policy_classes:
     /// simulation adapter sends to replay.
     fn router_config_json(value: Value) -> KvRouterConfig {
         serde_json::from_value(value).unwrap()
+    }
+
+    /// A live router starts its KV index and its shared cache client for the worker selection's
+    /// inputs, whatever the request classifier reads.
+    #[rstest::rstest]
+    #[case::default_selection("", true)]
+    #[case::thunderagent(
+        "request_classifier: {type: thunderagent}\nworker_selection: {aggregated: thunderagent}\n",
+        false
+    )]
+    #[case::duru(
+        "request_classifier: {type: duru}\nworker_selection: {aggregated: duru}\n",
+        false
+    )]
+    fn cached_prefixes_reach_only_a_selection_that_reads_the_cache(
+        #[case] policy_yaml: &str,
+        #[case] reads_cache: bool,
+        #[values(StorageTier::Device, StorageTier::HostPinned)] tier: StorageTier,
+    ) {
+        let policy = NamedTempFile::new().unwrap();
+        std::fs::write(policy.path(), policy_yaml).unwrap();
+        let mut config = KvRouterConfig {
+            shared_cache_type: "vllm_mooncake".parse().unwrap(),
+            ..router_config()
+        };
+        if !policy_yaml.is_empty() {
+            config.router_policy_config = Some(policy.path().display().to_string());
+        }
+        let mut args = replay_args();
+        args.native_host_offload =
+            Some(NativeHostOffloadConfig::new(64).cluster_shared("test-kv-layout"));
+        let mut placement = seeded_placement(&args, config, 1, false);
+        PlacementPolicy::<DirectRequest>::observe(
+            &mut placement,
+            RouterEventBatch(vec![target_prefix(0, 0, tier)]),
+            0.0,
+        )
+        .unwrap();
+        let target = kv_fetch_target(1);
+        let router = &mut placement.router;
+        let pending = router
+            .build_pending_request(&target, target.max_output_tokens, None, None)
+            .unwrap();
+        let on_pool = pending
+            .shared_cache_hits
+            .is_some_and(|hits| hits.hits_beyond(0) > 0);
+        let on_device = !pending.overlap.tier_overlap_blocks.device.is_empty();
+        assert_eq!(on_pool || on_device, reads_cache);
     }
 
     #[rstest::rstest]
