@@ -209,9 +209,9 @@ impl State {
     /// yield class need no level: their room already leaves `W`.
     ///
     /// Guard: the largest [`crate::steering::Steering::guard_level`] over the watched classes. A
-    /// class with a live turn reads its guard as judged, a thin window as 1. A class with none
-    /// reads only measured turns: once load ends the level falls when the fast window
-    /// empties, so the class that gives way is not held on an idle cluster.
+    /// class with a live turn reads the grown window, a few turns for only what they prove. A
+    /// class with none reads only measured turns: once load ends the level falls when the fast
+    /// window empties, so the class that gives way is not held on an idle cluster.
     fn yield_target(&self, by: &crate::config::BatchYield, now: Instant) -> (f64, f64) {
         let w: u64 = by
             .watch

@@ -260,12 +260,68 @@ async fn an_idle_cluster_holds_no_yield() {
     assert_eq!(gate.check(&head("b1", &b)), go());
 }
 
-/// Bronze yields while a standard session waits in the lobby with a request, and while
-/// standard has a live turn (here in flight) and its guard has too few judged turns, as at
-/// start-up; it steps back once standard has no live turn. The kv_budget hold line carries
-/// the level.
+/// A silver turn runs, `judged` standard turns were on time, too few to read a guard, and
+/// bronze fits: it seats.
+fn seats_bronze_beside_a_live_standard_turn(mut s: SessionScheduler, judged: usize) {
+    let gate = s.dispatch_gate().unwrap();
+    feed_standard(&s, judged, 20.0, true);
+    let v = ctx("v", "silver", false);
+    offer(&mut s, "v1", &v, 100);
+    assert_eq!(gate.check(&head("v1", &v)), go());
+    gate.dispatched(&head("v1", &v), None);
+    s.tick();
+    let b = ctx_class("b", "bronze", "best_effort");
+    offer(&mut s, "b1", &b, 10);
+    assert_eq!(gate.check(&head("b1", &b)), go(), "{judged} judged");
+}
+
 #[tokio::test(start_paused = true)]
-async fn bronze_yields_while_standard_waits_or_runs_on_a_thin_guard() {
+async fn bronze_seats_beside_standard_just_after_the_start() {
+    for judged in [0, 5] {
+        let s = scheduler(yield_config(), 1_000);
+        tokio::time::advance(Duration::from_secs(30)).await;
+        seats_bronze_beside_a_live_standard_turn(s, judged);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn bronze_seats_beside_standard_on_a_quiet_cluster() {
+    for judged in [0, 5] {
+        let s = warm(scheduler(yield_config(), 1_000));
+        seats_bronze_beside_a_live_standard_turn(s, judged);
+    }
+}
+
+/// Standard turns that are late take bronze's room as soon as they show it, from the first
+/// seconds after the start and on few turns. One late turn alone does not.
+#[tokio::test(start_paused = true)]
+async fn bronze_gives_way_to_late_standard_turns_from_the_start() {
+    let n_min = crate::steering::MIN_JUDGED;
+    for (late, gives_way) in [(1, false), (5, true), (n_min + 10, true)] {
+        let mut s = scheduler(yield_config(), 1_000);
+        let gate = s.dispatch_gate().unwrap();
+        tokio::time::advance(Duration::from_secs(30)).await;
+        feed_standard(&s, late, 20.0, false);
+        let v = ctx("v", "silver", false);
+        offer(&mut s, "v1", &v, 100);
+        assert_eq!(gate.check(&head("v1", &v)), go());
+        gate.dispatched(&head("v1", &v), None);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        s.tick();
+        let b = ctx_class("b", "bronze", "best_effort");
+        offer(&mut s, "b1", &b, 10);
+        assert_eq!(
+            is_hold(gate.check(&head("b1", &b))),
+            gives_way,
+            "{late} late"
+        );
+    }
+}
+
+/// Bronze yields while a standard session waits in the lobby with a request, and not while
+/// standard only has a turn in flight. The kv_budget hold line carries the level.
+#[tokio::test(start_paused = true)]
+async fn bronze_yields_while_standard_waits_and_logs_the_level() {
     let dir = std::env::temp_dir().join(format!("ss-giving-way-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let mut s = warm(scheduler(yield_config(), 1_000))
@@ -286,14 +342,14 @@ async fn bronze_yields_while_standard_waits_or_runs_on_a_thin_guard() {
     s.tick();
     assert_eq!(level(&s), 0.0, "nothing live");
     assert_eq!(gate.check(&head("b1", &b)), go());
-    // A silver turn in flight, nothing waiting, guard thin (closed).
+    // A silver turn in flight, nothing waiting, nothing judged.
     let v = ctx("v", "silver", false);
     offer(&mut s, "v1", &v, 100);
     assert_eq!(gate.check(&head("v1", &v)), go());
     gate.dispatched(&head("v1", &v), None);
     tokio::time::advance(Duration::from_secs(1)).await;
     s.tick();
-    assert_eq!(level(&s), 1.0, "in flight");
+    assert_eq!(level(&s), 0.0, "in flight");
     finish(&mut s, "v1", 150).await;
     tokio::time::advance(Duration::from_secs(1)).await;
     s.tick();
@@ -393,12 +449,12 @@ async fn the_yield_asks_nothing_for_a_waiter_that_fits() {
     }
 }
 
-/// The guard part follows the guard's burn: thin with a live standard turn is 1, and
+/// The guard part follows the guard's burn: nothing judged asks nothing, and
 /// on enough judged turns it is `(burn - 1) / YIELD_BURN_BAND`, partial for a class a
 /// little over its budget; on-time turns ask nothing.
 #[tokio::test(start_paused = true)]
 async fn the_yield_follows_the_guards_burn() {
-    // Thin, a silver turn in flight: 1.
+    // Nothing judged, a silver turn in flight: 0.
     let mut s = warm(scheduler(yield_config(), 1_000_000));
     let gate = s.dispatch_gate().unwrap();
     let v = ctx("v", "silver", false);
@@ -407,7 +463,7 @@ async fn the_yield_follows_the_guards_burn() {
     gate.dispatched(&head("v1", &v), None);
     tokio::time::advance(Duration::from_secs(10)).await;
     s.tick();
-    assert_eq!(s.inner().state.lock().yield_level(), 1.0, "thin and live");
+    assert_eq!(s.inner().state.lock().yield_level(), 0.0, "none judged");
     // 30% of 400 judged turns late against standard's budget of .28: a little over.
     let s = warm(scheduler(yield_config(), 1_000_000));
     feed_standard(&s, 280, 20.0, true);

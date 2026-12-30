@@ -34,7 +34,7 @@ const AT_RISK_MIN_JUDGED: usize = 20;
 const GUARD_MARGIN: f64 = 0.02;
 /// The z of the guard's Wilson bound (95 %).
 const GUARD_Z: f64 = 1.96;
-/// Turns from the first seconds after the start are left out of the windows that grow.
+/// Turns from the first seconds after the start are left out of the seated windows.
 const WARMUP_S: f64 = 600.0;
 
 /// Key of one offered turn: its session and its first offer (nanoseconds on the scheduler's
@@ -136,9 +136,9 @@ impl Window {
 }
 
 /// (judged, missed) over the turns of `windows` pooled, from [`FAST_WINDOW_S`] back, doubling
-/// up to `most_s` until it holds [`MIN_JUDGED`]. No turn of the first [`WARMUP_S`] counts.
-fn grown(windows: &[&Window], now: f64, most_s: f64) -> (usize, usize) {
-    let reach_s = now - WARMUP_S;
+/// up to `most_s` until it holds [`MIN_JUDGED`]. No turn from before `since_s` counts.
+fn grown(windows: &[&Window], now: f64, most_s: f64, since_s: f64) -> (usize, usize) {
+    let reach_s = now - since_s;
     let count = |span: f64| {
         let span = span.min(reach_s);
         if span <= 0.0 {
@@ -187,7 +187,7 @@ pub struct Steering {
     windows: BTreeMap<PairKey, Window>,
     /// Where each tracked turn sits: its pair and its window key.
     index: HashMap<TurnKey, (PairKey, (u64, u64))>,
-    /// Per class with promised pairs, its guard's `(judged, burn upper bound)` at the last step:
+    /// Per class with promised pairs, its guard's `(judged, burn)` at the last step:
     /// on the grown window, and on the fast window alone.
     guard_burn: BTreeMap<String, [(usize, f64); 2]>,
     /// Every promised pair, judged on its seated turns only: a turn enters when its session
@@ -316,7 +316,7 @@ impl Steering {
         if windows.is_empty() {
             return None;
         }
-        let (n, missed) = grown(&windows, now, SLOW_WINDOW_S);
+        let (n, missed) = grown(&windows, now, SLOW_WINDOW_S, WARMUP_S);
         Some((n, missed, target))
     }
 
@@ -327,7 +327,7 @@ impl Steering {
         let late = |p: &&Pair| {
             let w = self.seated.get(&(p.tier.clone(), p.class.clone()));
             w.is_some_and(|w| {
-                let (n, missed) = grown(&[w], now, SLOW_WINDOW_S);
+                let (n, missed) = grown(&[w], now, SLOW_WINDOW_S, WARMUP_S);
                 n >= MIN_JUDGED && missed as f64 > (1.0 - p.target) * n as f64
             })
         };
@@ -335,20 +335,19 @@ impl Steering {
         pairs.map(|p| (p.tier.clone(), p.class.clone())).collect()
     }
 
-    /// How much `class`'s guard asks of the yield class, in [0, 1], at the last guard step
-    /// : `(burn - 1) / band`, the burn being the Wilson upper bound of the class's miss
-    /// rate over its budget. On the grown window, fewer than [`MIN_JUDGED`] judged, or not
-    /// judged yet, is 1. With `measured`, on the fast window alone, thin is 0: no turns
-    /// judged lately is no evidence of need. A class with no promised pair asks nothing.
+    /// How much `class`'s guard asks of the yield class, in [0, 1], at the last guard step:
+    /// `(burn - 1) / band`, on the grown window ([`Self::step_guards`]). No judged turn is no need.
+    /// With `measured`, it reads the fast window alone, and fewer than [`MIN_JUDGED`] turns there
+    /// ask nothing. A class with no promised pair asks nothing.
     pub fn guard_level(&self, class: &str, measured: bool, band: f64) -> f64 {
         if !self.pairs.iter().any(|p| p.class == class) {
             return 0.0;
         }
-        let read = self.guard_burn.get(class).map(|b| b[usize::from(measured)]);
-        match read {
-            Some((n, hi)) if n >= MIN_JUDGED => ((hi - 1.0) / band).clamp(0.0, 1.0),
-            _ if measured => 0.0,
-            _ => 1.0,
+        match self.guard_burn.get(class).map(|b| b[usize::from(measured)]) {
+            Some((n, burn)) if n >= MIN_JUDGED || !measured => {
+                ((burn - 1.0) / band).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
         }
     }
 
@@ -386,7 +385,10 @@ impl Steering {
     }
 
     /// Read each class's guard: its promised pairs' turns pooled, against the budget of its
-    /// lowest target plus [`GUARD_MARGIN`].
+    /// lowest target plus [`GUARD_MARGIN`]. The burn is the miss rate over that budget, with the
+    /// rate at its Wilson upper bound. Under [`MIN_JUDGED`] turns it is at the lower one: only what these few turns prove,
+    /// since the upper bound of a few turns is high however well they did. Turns count from the
+    /// start: a late one is as late then as later.
     pub fn step_guards(&mut self, now: f64) {
         let mut classes: BTreeMap<&str, (Vec<&Window>, f64)> = BTreeMap::new();
         for p in &self.pairs {
@@ -403,8 +405,9 @@ impl Steering {
         for (class, (windows, target)) in classes {
             let budget = (1.0 - (target + GUARD_MARGIN).min(0.999)).max(1e-9);
             let burn = |most_s: f64| {
-                let (n, missed) = grown(&windows, now, most_s);
-                (n, wilson(missed, n, GUARD_Z).1 / budget)
+                let (n, missed) = grown(&windows, now, most_s, 0.0);
+                let (low, high) = wilson(missed, n, GUARD_Z);
+                (n, if n < MIN_JUDGED { low } else { high } / budget)
             };
             burns.insert(class.to_owned(), [burn(SLOW_WINDOW_S), burn(FAST_WINDOW_S)]);
         }
@@ -452,27 +455,45 @@ mod tests {
     }
 
     /// The guard reads a grown window until it holds enough turns, the fast one alone when
-    /// asked for measured turns, and nothing of the warm-up.
+    /// asked for measured turns, and turns from the start on.
     #[test]
-    fn a_guard_grows_its_window_and_leaves_the_warm_up_out() {
+    fn a_guard_grows_its_window_and_reads_from_the_start() {
         let mut s = Steering::new(&m1());
         let level = |s: &mut Steering, now: f64, measured| {
             s.step_guards(now);
             s.guard_level("standard", measured, 0.5)
         };
-        assert_eq!(level(&mut s, 700.0, false), 1.0, "nothing judged");
-        assert_eq!(level(&mut s, 700.0, true), 0.0);
-        // Forty late turns: read only once the start is WARMUP_S behind them.
+        assert_eq!(level(&mut s, 5.0, false), 0.0, "nothing judged");
         feed(&mut s, "silver", 100.0, 140.0, 1.0, 1);
-        assert_eq!(level(&mut s, 400.0, true), 0.0, "in the warm-up");
-        feed(&mut s, "silver", 700.0, 740.0, 1.0, 1);
-        assert_eq!(level(&mut s, 800.0, true), 1.0);
+        assert_eq!(level(&mut s, 200.0, true), 1.0, "forty late turns");
         // Older than the fast window: the grown one still holds them.
-        assert_eq!(level(&mut s, 1200.0, true), 0.0);
-        assert_eq!(s.guard_burn["standard"][0].0, 40);
+        assert_eq!(level(&mut s, 800.0, true), 0.0);
+        assert_eq!(level(&mut s, 800.0, false), 1.0);
         // On time: no need.
         feed(&mut s, "silver", 3000.0, 3600.0, 1.0, 0);
         assert_eq!(level(&mut s, 3700.0, false), 0.0);
+    }
+
+    /// Under [`MIN_JUDGED`] turns the guard asks only what they prove, and reads no measured need.
+    #[test]
+    fn a_few_turns_ask_only_what_they_prove() {
+        for (late, of, asks) in [
+            (1, 1, 0.0),
+            (0, 5, 0.0),
+            (5, 10, 0.0),
+            (3, 3, 1.0),
+            (15, 20, 1.0),
+        ] {
+            let mut s = Steering::new(&m1());
+            for i in 0..of {
+                let t = 10.0 + i as f64;
+                s.record("silver", "standard", &format!("s{i}"), t, i >= late);
+            }
+            s.step_guards(60.0);
+            let level = |measured| s.guard_level("standard", measured, 0.5);
+            assert_eq!(level(false), asks, "{late} of {of}");
+            assert_eq!(level(true), 0.0, "{late} of {of}");
+        }
     }
 
     #[test]
