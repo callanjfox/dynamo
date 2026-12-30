@@ -569,11 +569,15 @@ impl DisaggFixture {
         request_id: &str,
         req: PreprocessedRequest,
     ) -> impl std::future::Future<Output = Result<ManyOut<Annotated<LLMEngineOutput>>>> + '_ {
-        let context =
-            Context::with_id_and_metadata(req, request_id.to_string(), Default::default());
+        let context = Context::with_id_and_metadata(req, request_id.to_string(), test_metadata());
         self.prefill_router
             .generate(context, self.decode_host.clone())
     }
+}
+
+/// The metadata of every request [`DisaggFixture::run`] sends.
+fn test_metadata() -> std::collections::BTreeMap<String, String> {
+    [("tenant".to_owned(), "acme".to_owned())].into()
 }
 
 fn test_request(tokens: Vec<u32>) -> PreprocessedRequest {
@@ -1079,7 +1083,7 @@ struct TokenInputProbe {
 #[async_trait]
 impl RequestClassifier for TokenInputProbe {
     fn required_request_inputs(&self) -> RequestInputs {
-        RequestInputs::PROMPT_TOKENS | RequestInputs::OUTPUT_TOKENS
+        RequestInputs::PROMPT_TOKENS | RequestInputs::OUTPUT_TOKENS | RequestInputs::METADATA
     }
 
     fn classify(
@@ -1087,6 +1091,11 @@ impl RequestClassifier for TokenInputProbe {
         request: ClassifyRequest,
         _workers: WorkerCandidates<'_>,
     ) -> Result<ClassifyRequest, Box<RequestClassifierError>> {
+        assert_eq!(
+            request.progress().metadata(),
+            &test_metadata(),
+            "metadata must be available during classify()"
+        );
         *self.progress.lock() = Some(request.progress().clone());
         Ok(request)
     }

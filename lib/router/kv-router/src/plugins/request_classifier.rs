@@ -31,6 +31,8 @@ pub use dynamo_slot_tracker::BusyThresholds;
 pub use dynamo_router_protocol::WorkerType;
 // The crate whose collectors `RequestClassifierContext::metrics` takes, at the router's version.
 pub use dynamo_admission::prometheus;
+// The service levels of a policy class, from `RequestClassifierParameters::policy_classes`.
+pub use dynamo_admission::PolicyClassTargets;
 // Registration: the factory a provider returns, the parameters it is built from, and its
 // errors.
 pub use registry::{

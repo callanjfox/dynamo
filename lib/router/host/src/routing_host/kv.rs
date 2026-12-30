@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: Copyright (c) 2024-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 // SPDX-License-Identifier: Apache-2.0
 
+use std::collections::BTreeMap;
+
 use super::*;
 use crate::{
     FindBestMatchAdmission,
@@ -145,7 +147,7 @@ impl RoutingHost {
                 .map(Box::new);
         }
         if let Some(lifecycle) = lifecycle.as_mut() {
-            observe_request_inputs(lifecycle, request);
+            observe_request_inputs(lifecycle, request, request.metadata());
         }
 
         let (mut selection, affinity) = match select().await {
@@ -714,14 +716,16 @@ impl RoutingHost {
     }
 }
 
-/// Records an attempt's prompt, and its multimodal routing, on the classifier lifecycle. Call
+/// Records an attempt's prompt, its metadata, and its multimodal routing, on the classifier lifecycle. Call
 /// it on every attempt, a retry included: a retry reconciles the output it replays against
 /// the prompt. Both routing paths that own a lifecycle call it, so a classifier's opt-in
 /// request inputs read the same in aggregated and disaggregated serving.
 pub(crate) fn observe_request_inputs(
     lifecycle: &mut dynamo_scheduler::host::RequestLifecycle,
     request: &PreprocessedRequest,
+    metadata: &BTreeMap<String, String>,
 ) {
+    lifecycle.observe_metadata(metadata);
     lifecycle.observe_prompt_tokens(&request.token_ids);
     if let Some(mm) = &request.mm_routing_info {
         let prompt = mm

@@ -16,6 +16,7 @@ use dynamo_slot_tracker::BusyThresholds;
 use dynamo_tokens::SequenceHash;
 use dynamo_worker_selection::RequestInfo;
 use dynamo_worker_selection::host::CallerHints;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 use tokio::time::Instant;
@@ -132,6 +133,10 @@ pub trait ClassifyRequestHostExt: sealed::Sealed + Sized {
 
     /// Copy tracking hashes into storage owned by this classification attempt.
     fn with_sequence_hashes(self, hashes: Option<&[SequenceHash]>) -> Self;
+
+    /// The request's metadata, as a classifier that declared `RequestInputs::METADATA` reads
+    /// it. For a request without a lifecycle, which otherwise records it.
+    fn with_metadata(self, metadata: &BTreeMap<String, String>) -> Self;
 
     /// The router-wide busy thresholds read when classification started.
     fn with_busy_thresholds(self, reject: BusyThresholds) -> Self;

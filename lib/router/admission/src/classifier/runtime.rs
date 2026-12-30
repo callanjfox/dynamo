@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use std::any::Any;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
@@ -690,6 +690,14 @@ impl RequestLifecycle {
             return;
         }
         self.progress_updater.observe_prompt_tokens(token_ids);
+    }
+
+    /// Record the request's metadata before classification when the installed classifier opted
+    /// into [`RequestInputs::METADATA`]. The first attempt's counts.
+    pub fn observe_metadata(&self, metadata: &BTreeMap<String, String>) {
+        if self.phase != LifecyclePhase::Terminal {
+            self.progress_updater.observe_metadata(metadata);
+        }
     }
 
     /// Supply the original unpadded routing prompt and media hashes before classification.
@@ -1602,6 +1610,7 @@ mod tests {
         let mut lc = none_rt.begin_request("none").unwrap();
         lc.observe_prompt_tokens(&Arc::new(vec![1, 2, 3]));
         lc.observe_output_token_ids(&[4, 5]);
+        lc.observe_metadata(&BTreeMap::from([("tenant".into(), "acme".into())]));
         let classified = none_rt
             .classify_with(
                 request(3, 0).with_request_id("none"),
@@ -1610,6 +1619,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(classified.progress().prompt_tokens(), None);
+        assert!(classified.progress().metadata().is_empty());
         assert!(classified.progress().output_tokens().is_empty());
         assert_eq!(classified.progress().output_token_count(), 0);
 

@@ -547,6 +547,24 @@ pub fn registered_classifier(
     Ok(factory(context))
 }
 
+/// Build the classifier that the whole router policy file `policy_yaml` configures, for the
+/// router `context` describes, or `None` when the file has no `request_classifier`. Use it for
+/// a classifier that reads the file's classes (`RequestClassifierParameters::policy_classes`).
+pub fn classifier_from_policy_file(
+    registry: &RouterPluginRegistry,
+    policy_yaml: &str,
+    context: RequestClassifierContext,
+) -> Result<Option<Box<dyn RequestClassifier>>, RequestClassifierRegistryError> {
+    let policy =
+        crate::scheduling::RouterPolicyConfig::from_yaml(policy_yaml).map_err(|source| {
+            RequestClassifierRegistryError::Config {
+                source: Box::new(source),
+            }
+        })?;
+    let factory = registry.resolve_policy_classifier(&policy)?;
+    Ok(factory.map(|factory| factory(context)))
+}
+
 /// Parse `parameters` as the mapping a policy file hands a provider. Empty text is no
 /// parameters, which a provider receives as an empty mapping.
 fn policy_file_parameters(parameters: &str) -> Result<serde_yaml::Value, serde_yaml::Error> {
@@ -576,6 +594,14 @@ pub fn classify_request(
         request = request.with_session_context(session_context);
     }
     request
+}
+
+/// `request` with `metadata`, for a classifier that declares `RequestInputs::METADATA`.
+pub fn with_metadata(
+    request: ClassifyRequest,
+    metadata: &std::collections::BTreeMap<String, String>,
+) -> ClassifyRequest {
+    request.with_metadata(metadata)
 }
 
 /// A progress reading fixed at `context_tokens`, as `ClassifyRequest::progress` returns one
@@ -642,8 +668,8 @@ mod tests {
     // Only the harness names: every other name comes from the plugin API, as in a plugin's
     // own tests, and not from this module's kernel and host imports.
     use super::{
-        CaseWorker, SelectionCase, classify, classify_request, registered_classifier,
-        registered_policy,
+        CaseWorker, SelectionCase, classifier_from_policy_file, classify, classify_request,
+        registered_classifier, registered_policy,
     };
     use crate::plugins::request_classifier::*;
     use crate::plugins::worker_selection::*;
@@ -1149,6 +1175,50 @@ mod tests {
         assert!(matches!(
             registered_classifier(&registry, "absent", "", context()),
             Err(RequestClassifierRegistryError::UnknownType { .. })
+        ));
+    }
+
+    #[test]
+    fn a_classifier_built_from_a_policy_file_reads_its_classes() {
+        struct Targets;
+        impl RequestClassifier for Targets {}
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let mut registry = RouterPluginRegistry::default();
+        let record = Arc::clone(&seen);
+        registry
+            .register_request_classifier(
+                "targets",
+                Arc::new(move |parameters: &RequestClassifierParameters| {
+                    *record.lock().unwrap() = parameters.policy_classes().to_vec();
+                    let factory: RequestClassifierFactory = Arc::new(|_| Box::new(Targets));
+                    Ok(factory)
+                }),
+            )
+            .unwrap();
+        let build = |policy: &str| {
+            let context = RequestClassifierContext::new(16, Vec::new);
+            classifier_from_policy_file(&registry, policy, context)
+        };
+
+        let classes = "policy_classes:\n  - name: chat\n    quantum: 1\n    slo_ttft_ms: 8000\n    slo_itl_ms: 40\n";
+        let classifier = "request_classifier:\n  type: targets\n";
+        assert!(build(&format!("{classes}{classifier}")).unwrap().is_some());
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [PolicyClassTargets {
+                model: None,
+                name: "chat".to_owned(),
+                slo_ttft_ms: std::num::NonZeroU32::new(8000),
+                slo_itl_ms: std::num::NonZeroU32::new(40),
+            }]
+        );
+        assert!(build(classifier).unwrap().is_some());
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(build(classes).unwrap().is_none());
+        assert!(matches!(
+            build("slo_itl_ms: 40"),
+            Err(RequestClassifierRegistryError::Config { .. })
         ));
     }
 }

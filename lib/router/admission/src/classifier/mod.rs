@@ -15,6 +15,7 @@ pub use pool::PoolWorker;
 pub use progress::{RequestProgress, RequestProgressUpdater};
 pub use runtime::{ClassificationError, RequestClassifierRuntime, RequestLifecycle};
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::Duration;
@@ -57,6 +58,7 @@ pub struct ClassificationOverrides {
     /// The lane the request waits in within its class, when the classifier chose one.
     pub lane_key: Option<LaneKey>,
     pub due_at: Option<Instant>,
+    pub expiry_at: Option<Instant>,
     pub scheduling_cost_tokens: Option<usize>,
     pub worker_selection_target: Option<Option<WorkerAffinityTarget>>,
     pub backend_priority: Option<i32>,
@@ -135,8 +137,23 @@ impl ClassifyRequest {
         self.overrides.due_at
     }
 
+    /// Order the request by `due_at` in its class, ahead of the requests without a due time, and
+    /// refuse it if it is still queued then. With [`Self::set_expiry_at`] as well, it only orders.
     pub fn set_due_at(&mut self, due_at: Instant) {
         self.overrides.due_at = Some(due_at);
+    }
+
+    pub fn expiry_at(&self) -> Option<Instant> {
+        self.overrides.expiry_at
+    }
+
+    /// Refuse the request if it is still queued at `expiry_at`, without ordering it by that
+    /// time: it keeps the place its class gives it. For a wait limit, which as a due time would
+    /// put the request behind every other request of the class due before the limit. With
+    /// [`Self::set_due_at`] as well, that time orders the request and this one refuses it. A
+    /// class with controlled delay still refuses it at the time that orders it.
+    pub fn set_expiry_at(&mut self, expiry_at: Instant) {
+        self.overrides.expiry_at = Some(expiry_at);
     }
 
     pub fn scheduling_cost_tokens(&self) -> usize {
@@ -228,6 +245,16 @@ impl crate::host::ClassifyRequestHostExt for ClassifyRequest {
 
     fn with_sequence_hashes(mut self, hashes: Option<&[SequenceHash]>) -> Self {
         self.sequence_hashes = hashes.map(<[SequenceHash]>::to_vec);
+        self
+    }
+
+    fn with_metadata(mut self, metadata: &BTreeMap<String, String>) -> Self {
+        let (progress, updater) = RequestProgress::new_with_inputs(
+            self.progress.context_tokens(),
+            RequestInputs::METADATA,
+        );
+        updater.observe_metadata(metadata);
+        self.progress = progress;
         self
     }
 
@@ -406,6 +433,8 @@ impl RequestInputs {
     /// Unpadded multimodal routing tokens and per-block media identities.
     /// See [`RequestProgress::mm_routing_tokens`] and [`RequestProgress::mm_block_hashes`].
     pub const MM_ROUTING_INFO: Self = Self(1 << 2);
+    /// The request's metadata, readable through [`RequestProgress::metadata`].
+    pub const METADATA: Self = Self(1 << 3);
 
     #[inline]
     pub const fn is_empty(self) -> bool {

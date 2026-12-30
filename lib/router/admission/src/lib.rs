@@ -34,7 +34,7 @@ pub use classifier::{
 };
 pub use lane_key::LaneKey;
 pub use profile::{
-    AdmissionConfigError, PolicyClassConfig, PolicyProfile, RouterQueuePolicy,
+    AdmissionConfigError, PolicyClassConfig, PolicyClassTargets, PolicyProfile, RouterQueuePolicy,
     SYNTHETIC_POLICY_CLASS, UnknownPolicyClassError,
 };
 pub use prometheus;

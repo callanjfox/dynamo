@@ -1089,7 +1089,7 @@ impl PrefillRouter {
         let Some(mut lifecycle) = self.take_parked_lifecycle(&request) else {
             return next.generate(request).await;
         };
-        crate::routing_host::observe_request_inputs(&mut lifecycle, &request);
+        crate::routing_host::observe_request_inputs(&mut lifecycle, &request, request.metadata());
         lifecycle.observe_context_tokens(request.expanded_prompt_token_count());
         if let Some(tracker) = request.tracker.as_ref() {
             tracker.set_classifier_progress(lifecycle.progress_updater());
@@ -1177,7 +1177,7 @@ impl PrefillRouter {
         // `forward_decode` takes below, which every retryable request has.
         let mut lifecycle_retry_state = None;
         if let Some(lifecycle) = request_lifecycle.as_mut() {
-            crate::routing_host::observe_request_inputs(lifecycle, &req);
+            crate::routing_host::observe_request_inputs(lifecycle, &req, context.metadata());
             lifecycle.observe_context_tokens(req.expanded_prompt_token_count());
             tracker.set_classifier_progress(lifecycle.progress_updater());
             lifecycle_retry_state = req
