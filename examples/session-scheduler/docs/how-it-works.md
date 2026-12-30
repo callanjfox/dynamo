@@ -145,6 +145,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **One frontend replica per model.** Seats and the line are kept in one process and are not shared.
 - **It does not keep an agent on its worker.** Without a shared KV pool, many turns move to a worker that does not hold their prompt. See [Without a shared pool](configuration.md#without-a-shared-pool).
 - **A wait limit holds only while the tier has enough capacity.** For a family that waits to get its seat back, the limit is what rotation aims for. When a protected tier nearly fills the pool, the tier below it loses seats, and its limit becomes a target that waits can pass. The gauge `rotation_bound_broken` is 1 when the forecast says the limit cannot be kept. Treat it as the signal to add capacity.
+- **After a start, and on a quiet system, a tier without a goal can be locked out.** This is a known fault, not a setting to tune. See [After a start](#after-a-start).
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
 - **It does not yet use how a reply ended.** Dynamo can tell it whether a reply ended in a tool call, but it does not read that. Without pause hints from the client, a family reaches a stopping point only after 64 requests or 120 idle seconds. Our published results are with hints. On two seeds of case B in simulation, turning them off made no clear difference to `gold` or `silver`. Other cases and real clients are not measured. See [Stopping points](client-contract.md#stopping-points).
@@ -157,6 +158,23 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **Without first-token targets, the default prefill limit only makes new users wait.** In simulation the median new user waited minutes for a first answer. If no class in the policy has such a target, raise the limit. See [No first-token target](configuration.md#no-first-token-target).
 - **It works best when refused users go elsewhere.** If every refused client keeps retrying, the door stays shut and new families wait outside instead of in line.
 - **Refused families have no order.** Each retry is judged against the line as it is then, so a family that arrives later can be let in first.
+
+### After a start
+
+For the first 10 minutes after the frontend starts, new users of a tier without a goal (`bronze`) can get no seats, even on an idle system. They are then let in together. Their prompts fill the prefill queues, and turns of the tiers above get their first token late for a few minutes.
+
+**Why.** Such a tier gives way while a tier above it runs late. To judge that, the scheduler needs 30 finished or late turns of the tiers above, and it leaves out all turns of its first 10 minutes. Until it can judge, it assumes that those tiers need all the room. So the same can happen at any time on a quiet system: one running `gold` or `silver` turn keeps new `bronze` users out while fewer than 30 turns have been judged.
+
+**How large.** Two live runs on GPUs, seed 59, two prefill and two decode workers, share of turns on target in the first 15 minutes of load. The policy classes had the same users at the same time:
+
+| Run | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
+| --- | --- | --- |
+| Case A | .936 / .924 | 1.000 / .990 |
+| Case A with a burst of `silver` users at minute 30 | .852 / .866 | 1.000 / .993 |
+
+In these minutes the session scheduler did worse than the policy classes. The published results start at minute 15, so they do not show it.
+
+**What to do.** Look at `batch_yield.guard` in [`scheduler.seats.jsonl`](monitoring.md): it is 1 while this lasts. No setting turns it off. In a test, read the first 15 minutes on their own.
 
 ### A rush of new users
 

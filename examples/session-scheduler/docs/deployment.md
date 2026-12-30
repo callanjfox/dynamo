@@ -214,9 +214,10 @@ Without a registry, or to try a change without building an image, run the stock 
 ### What has been tested
 
 - The Dockerfile renders for `linux/arm64`, and its steps were read. **No image has been built from it for this example.**
-- All three overlays render as they are, with each of the other components added, and with all of them. They have not been deployed with this build.
+- All three overlays render as they are, with each of the other components added, and with all of them. Only the one with two prefill and two decode workers has been deployed with this build, by the development route.
 - The published Arm wheel of Mooncake 0.3.14 has `mooncake_master` and the options the manifests give it. vLLM 0.35.0 has the model and the Mooncake connector options they use. Both were checked by reading, not by running.
-- Our earlier live runs installed wheels at start, as in the development route, but with another script and a later vLLM build than 0.35.0. `start.sh` itself has not been run.
+- The development route has run on GB200 nodes with this version: wheels built from this branch, `start.sh`, the stock `vllm/vllm-openai:v0.35.0` image, two prefill and two decode workers. **The first start took 33 minutes** until every worker was ready. Loading the model and compiling GPU kernels take most of it.
+- Our earlier live runs also installed wheels at start, but with another script and a later vLLM build than 0.35.0.
 
 **Known gap:** Mooncake 0.3.14 does not tell the router when the pool drops the last copy of a block, so the scheduler can take a prompt for cached when it is not. It matters when the pool is small enough to evict, as in `2p2d-small-pool`. [The fix](https://github.com/kvcache-ai/Mooncake/pull/5391) is in 0.3.15-rc1. An image picks up 0.3.15 by itself once it is released.
 
