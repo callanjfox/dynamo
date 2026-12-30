@@ -169,7 +169,7 @@ For the first 10 minutes after the frontend starts, new users of a tier without 
 
 | Run | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
 | --- | --- | --- |
-| Case A | .936 / .924 | 1.000 / .990 |
+| Case A | .934 / .924 | .999 / .991 |
 | Case A with a burst of `silver` users at minute 30 | .852 / .866 | 1.000 / .993 |
 
 In these minutes the session scheduler did worse than the policy classes. The published results start at minute 15, so they do not show it.
@@ -244,11 +244,30 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 ### Live runs on GPUs
 
-**These are examples of single runs, not a promise.** All live figures in these guides are in this section.
+**These are examples of single runs, not a promise.** All live figures in these guides are in this section, except the [first minutes after a start](#after-a-start).
+
+#### Case A
+
+Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two prefill and two decode workers of four GPUs, and a Mooncake pool. The scheduler was the published version, set up with [these guides](run-a-case-on-a-cluster.md) from the wheels of this branch. The policy classes ran at the same time on 16 other GPUs, with the same build, the same users (seed 59) and the same targets. The clients sent exact hints.
+
+| Minutes 15-75 | Session scheduler | Policy classes |
+| --- | --- | --- |
+| `gold`, offered turns on time (goal 0.90) | 0.956 | 0.998 |
+| `silver`, offered turns on time (goal 0.70) | 0.963 | 0.994 |
+| Output on time, weighted 2, 1 and 0.5, tokens a second | 16,870 | 14,200 |
+| All output, not weighted, tokens a second | 27,020 | 21,130 |
+| Users with a wait of 10 minutes or more for a first token | 7.2%, all `bronze` | None |
+
+- **Both met both goals.** The session scheduler gave 19% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
+- **`gold` was lowest in minutes 15 to 40,** at 0.930, against 0.999 for the policy classes. An earlier development version had 0.975 there, with the same users. Late turns waited in the prefill engine, behind `bronze` prompts that had just been sent.
+- **The first 15 minutes were worse than the rest.** That is a known fault: see [After a start](#after-a-start).
+- **One request of 116,882 never ended for its client,** although the frontend had logged it as finished. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+
+#### Case B
 
 Case B ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two prefill and two decode workers of four GPUs, and a Mooncake pool. The clients sent exact hints.
 
-- **Session scheduler:** a development build that is not public, with the example's policy. The plugin's code here is the same: only comments in it have changed since. Offline replay and the simulation suite were added later. For replay, ThunderAgent, Duru and the router crates also got small changes, which are not meant to change a live router. None of this has run on GPUs.
+- **Session scheduler:** a development build that is not public, with the example's policy. The plugin's code here is the same: only comments in it have changed since. Offline replay and the simulation suite were added later. For replay, ThunderAgent, Duru and the router crates also got small changes, which are not meant to change a live router. Case A above ran with them.
 - **Policy classes:** Dynamo's own, without a session scheduler. This column is from another run, with the same users (one seed), on an earlier build.
 
 Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75.

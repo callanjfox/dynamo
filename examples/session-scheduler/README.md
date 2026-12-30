@@ -168,7 +168,7 @@ The router sees only requests that clients sent. A client that waits for a refus
 
 ## What is not done
 
-- **One case has run on GPUs with this version's scheduler.** That is case B, on one model and one GPU type, with one seed: see [Live runs on GPUs](docs/how-it-works.md#live-runs-on-gpus). It met both goals, and its last 20 minutes were worse than the rest. Offline replay, the simulation suite, and the small changes to ThunderAgent, Duru and the router crates that replay needs came later and have not run on GPUs. Other results are from simulation or from other builds. See [Where the numbers come from](docs/how-it-works.md#where-the-numbers-come-from).
+- **Two cases have run on GPUs with this version's scheduler.** They are cases A and B, on one model and one GPU type, with one seed: see [Live runs on GPUs](docs/how-it-works.md#live-runs-on-gpus). Both met both goals. Case A was worst in its first 40 minutes, and case B in its last 20. Case A ran the published build. Case B ran a development build with the same plugin code. Other results are from simulation or from other builds. See [Where the numbers come from](docs/how-it-works.md#where-the-numbers-come-from).
 - **Nobody has built the vLLM image from this branch.** The manifests need it. See [Build the image](docs/deployment.md#build-the-image).
 - **One frontend replica per model.** Seats and the line live in one process. A restart forgets them, and there is no standby.
 - **For up to 10 minutes after a start, best-effort users are locked out, and then many get in at once.** The other tiers' first tokens are late for a few minutes after that. This is a known fault: see [After a start](docs/how-it-works.md#after-a-start).

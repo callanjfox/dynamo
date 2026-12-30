@@ -169,6 +169,13 @@ A retried session waits from scratch, and `retry_place_kept_total` does not move
 - The retry used a different session id.
 - The refusal was an early one (`no_capacity`). A family refused before it got in keeps no place.
 
+## A client waits forever
+
+The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this twice in 33 live runs, once per run, and do not know the cause. The scheduler and the engines had finished both requests.
+
+- Give the client a read timeout that it can live with. It must be longer than the longest `max_wait_s` in the policy, because a request that waits in line gets no bytes.
+- If you see it, save the open sockets (`/proc/net/tcp`) of the client and the frontend before you stop either. They show which side still holds the connection.
+
 ## Subagents take their own seats
 
 `seated_sessions` grows with subagents instead of staying one per family.

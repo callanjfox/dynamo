@@ -7,7 +7,7 @@ SPDX-License-Identifier: Apache-2.0
 
 This page plays one of our test cases against real GPUs, scores it, and compares it with the simulated cell of the same name. The users, their turns and their hints are the same in both.
 
-**These steps have not run on GPUs.** [What has been tested](#what-has-been-tested) says which parts ran, and on what. To deploy, [installing wheels at start](deployment.md#for-development-install-wheels-at-start) is the closest to what our own live runs did. They used another script: `start.sh`, the one in this example, has not run either.
+**We followed these steps once, for case A on GB200, with [wheels installed at start](deployment.md#for-development-install-wheels-at-start).** We had to adapt them to a shared cluster: [What has been tested](#what-has-been-tested) says how, and what has not run. The results are in [Live runs on GPUs](how-it-works.md#case-a).
 
 It is written for any Kubernetes cluster with GB200 nodes that can run [the manifests](deployment.md#deploy-on-kubernetes). A run takes about 2 hours. Run all commands from `examples/session-scheduler`, with `kubectl` set to the namespace of the deployment.
 
@@ -158,7 +158,7 @@ kubectl logs $FRONTEND > $RUN/frontend.log
 kubectl cp ${FRONTEND#pod/}:/scheduler-logs $RUN/scheduler
 ```
 
-**Copy the scheduler's logs before you delete the deployment.** They are gone with the pod, also when it restarts on another node. For a run you cannot repeat, change the `scheduler-logs` volume in `kubernetes/components/scheduler-logs/patch-dgd.yaml` to one of your own claims. In a simulated run of case B they were about 280 MB. If a copy breaks off, compress the files in the pod first.
+**Copy the scheduler's logs before you delete the deployment.** They are gone with the pod, also when it restarts on another node. For a run you cannot repeat, change the `scheduler-logs` volume in `kubernetes/components/scheduler-logs/patch-dgd.yaml` to one of your own claims. In a simulated run of case B they were about 280 MB, and in 75 live minutes of case A over 600 MB. If a copy breaks off, compress the files in the pod first.
 
 The folder now has the names that a simulated cell has: `policy.yaml`, `schedule/`, `requests.jsonl`, `refusals.jsonl` and `scheduler/`.
 
@@ -223,8 +223,12 @@ With no GPU, on mock workers (`dynamo.mocker`):
 - The check in step 6, `score.py` and all three `experience.py` commands worked on its records.
 - The script in `load-client.yaml` ran with its four processes and the full schedule of case B, stopped after 90 seconds. All four read the schedule in time, used 3.6 GB together, and served their metrics.
 
+On GB200, once, with the published version: case A for 75 minutes, four client processes, 116,882 turns. The scores are from `score.py`.
+
 Not tested:
 
-- **Nothing on this page has run on GPUs or on a Kubernetes cluster.** The manifests render, with the `scheduler-logs` component in all three overlays. The `kubectl` commands have not run.
+- Cases B and C by these steps, and case A for more than its first 75 minutes.
+- The manifests without changes. Our cluster is shared, so we renamed the objects, selected the frontend by the name of our deployment, wrote the scheduler's logs to our own volume, and ran the policy classes from a file with the latency targets added.
+- An image built from this branch. The run installed the wheels at start.
 - How many processes the full load of each case needs.
 - The scrape of the client's metrics from inside a cluster.
