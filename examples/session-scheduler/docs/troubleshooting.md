@@ -105,7 +105,6 @@ Here `bronze` stands for the tier without a goal. It is best effort: it fills th
 | What you see | Cause | Fix |
 | --- | --- | --- |
 | `batch_yield.level` near 1 in `scheduler.seats.jsonl` | A tier with a goal needs the room. `kv` and `guard` beside it say whether its waiters need KV or its turns run late | Expected. To give bronze a better chance of a few seats, set `advanced.tiers.bronze.floor_seats`. |
-| No bronze user gets a seat on a system with room, the first one waits on `kv_budget`, and `batch_yield.guard` is 1 | Too few turns of the other tiers have been judged, as in the first 10 minutes after a start | A known fault. See [After a start](how-it-works.md#after-a-start) |
 | Bronze waits on `prefill_rho` | Prefill use is over the threshold of its class | Raise `advanced.rate_thresholds.best_effort` |
 | `decode_cap_holds` rises in the stats line | No decode worker has a slot for bronze's turns | Expected while decode is full |
 | Bronze refused at the wait limit | Bronze's `max_wait_s` passed | Raise it. A waiter that fits when its limit comes is seated instead of refused |

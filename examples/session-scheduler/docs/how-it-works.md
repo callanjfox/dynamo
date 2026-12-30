@@ -145,7 +145,6 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **One frontend replica per model.** Seats and the line are kept in one process and are not shared.
 - **It does not keep an agent on its worker.** Without a shared KV pool, many turns move to a worker that does not hold their prompt. See [Without a shared pool](configuration.md#without-a-shared-pool).
 - **A wait limit holds only while the tier has enough capacity.** For a family that waits to get its seat back, the limit is what rotation aims for. When a protected tier nearly fills the pool, the tier below it loses seats, and its limit becomes a target that waits can pass. The gauge `rotation_bound_broken` is 1 when the forecast says the limit cannot be kept. Treat it as the signal to add capacity.
-- **After a start, and on a quiet system, a tier without a goal can be locked out.** This is a known fault, not a setting to tune. See [After a start](#after-a-start).
 - **Prompts of a tier without a goal can delay the tiers above it.** Once sent to a prefill worker, a turn is not overtaken. In [live case A](#case-a), the prefill workers had been sent more than twice as many new `bronze` tokens in the 2 seconds before a late `gold` turn as before one on time. No setting that we tried fixes this without losing output.
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
@@ -153,7 +152,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 21% of the `silver` seats that rotated had lasted less than 120 seconds, and 5% no more than about 6 seconds. In case B it was 8% and 25%. Over 90% of the rotations in these four runs came from the half-limit rule.
 - **A tier near its own limit crowds out the tier below it.** Size the pool so that the top tier fits with room to spare.
 - **Large families can see late turns in a burst.** When the pool is full, a family runs only its share of turns at once, so a parent that starts many subagents waits for some of them.
-- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In the [live run](#live-runs-on-gpus) of the session scheduler, 146 to 177 `bronze` families had seats at a time and 11 to 49 of their turns ran. While they had a seat, 126 of 251 families stood still for 10 minutes or more at least once. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md).
+- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 154 `bronze` families had a seat at a time, and about 20 of their turns ran. After their first answer, 34 of 240 `bronze` families waited 10 minutes or more for a turn. They also lost their seats often: 350 times, from 168 families, and a typical seat had answered 4 turns by then. 314 of these seats were taken for a waiting `silver` family, although decode and not seats held `silver` back. A new family can also be offered a free decode slot before families that already have a seat. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md).
 - **Engine and cache facts are typed by hand.** The scheduler cannot read the shared pool's size or the prefill engine's step limits yet. Wrong values give wrong forecasts, so state what the engines really run.
 - **The defaults do not adapt to another model or GPU.** They are fixed values in the code. The forecast itself is fitted to your engines while it runs.
 - **Without first-token targets, the default prefill limit only makes new users wait.** In simulation the median new user waited minutes for a first answer. If no class in the policy has such a target, raise the limit. See [No first-token target](configuration.md#no-first-token-target).
@@ -162,20 +161,19 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 
 ### After a start
 
-For the first 10 minutes after the frontend starts, new users of a tier without a goal (`bronze`) can get no seats, even on a nearly idle system. They are then let in together. Their prompts fill the prefill queues, and turns of the tiers above get their first token late for a few minutes.
+Earlier versions kept new users of a tier without a goal (`bronze`) out for up to 10 minutes after the frontend started, and then let them in together. Their prompts filled the prefill queues, and turns of the tiers above got their first token late. This version has two changes for it:
 
-**Why.** Such a tier gives way while a tier above it runs late. To judge that, the scheduler needs 30 finished or late turns of the tiers above, and it leaves out all turns of its first 10 minutes. Until it can judge, it assumes that those tiers need all the room. So the same can happen at any time on a quiet system: one running `gold` or `silver` turn keeps new `bronze` users out while fewer than 30 turns have been judged.
+- **Best effort starts at once.** Such a tier gives way while a tier above it runs late. With fewer than 30 judged turns, the scheduler now counts only the lateness that those turns prove, and it reads turns from the start.
+- **A `bronze` turn waits while its prompt would make a `gold` or `silver` turn late.** It waits at most for its own tier's `max_wait_s`.
 
-**How large.** Two live runs on GPUs, seed 59, two prefill and two decode workers, share of turns on target in the first 15 minutes of load. The policy classes had the same users at the same time:
+Live runs on GPUs, seed 59, two prefill and two decode workers, share of turns on target in the first 15 minutes of load, `gold` / `silver`:
 
-| Run | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
-| --- | --- | --- |
-| Case A | .934 / .924 | .999 / .991 |
-| Case A with a burst of `silver` users at minute 30 | .852 / .866 | 1.000 / .993 |
+| Run | Before the change | This version | Policy classes |
+| --- | --- | --- | --- |
+| Case A | .934 / .924 | .968 / .970 | .999 / .991 |
+| Case A with a burst of `silver` users at minute 30 | .852 / .866 | .974 / .961 | 1.000 / .993 |
 
-In these minutes the session scheduler did worse than the policy classes. The published results start at minute 15, so they do not show it.
-
-**What to do.** Look at `batch_yield.guard` in [`scheduler.seats.jsonl`](monitoring.md): it is 1 while this lasts. No setting turns it off. In a test, read the first 15 minutes on their own.
+There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the change. The session scheduler still has more late turns than they do in these minutes.
 
 ### A rush of new users
 
@@ -245,61 +243,59 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 ### Live runs on GPUs
 
-**These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start) and the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b).
+**These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start), the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b) and the example in [Run a case on a cluster](run-a-case-on-a-cluster.md).
+
+The session scheduler's runs below used a development build with the same plugin code as this version. The policy classes had the same users (seed 59) and targets, in earlier runs.
 
 #### Case A
 
-Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two prefill and two decode workers of four GPUs, and a Mooncake pool. The scheduler was the published version, set up with [these guides](run-a-case-on-a-cluster.md) from the wheels of this branch. The policy classes ran at the same time on 16 other GPUs, with the same build, the same users (seed 59) and the same targets. The clients sent exact hints.
+Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two prefill and two decode workers of four GPUs, and a Mooncake pool. It was set up with [these guides](run-a-case-on-a-cluster.md). The clients sent exact hints.
 
 | Minutes 15-75 | Session scheduler | Policy classes |
 | --- | --- | --- |
-| `gold`, offered turns on time (goal 0.90) | 0.956 | 0.998 |
-| `silver`, offered turns on time (goal 0.70) | 0.963 | 0.994 |
-| Output on time, weighted 2, 1 and 0.5, tokens a second | 16,870 | 14,200 |
-| All output, not weighted, tokens a second | 27,020 | 21,130 |
-| Users with a wait of 10 minutes or more for a first token | 7.2%, all `bronze` | None |
+| `gold`, offered turns on time (goal 0.90) | 0.972 | 0.998 |
+| `silver`, offered turns on time (goal 0.70) | 0.973 | 0.994 |
+| Output on time, weighted 2, 1 and 0.5, tokens a second | 16,910 | 14,200 |
+| All output, not weighted, tokens a second | 26,920 | 21,130 |
+| Users with a wait of 10 minutes or more for a first token | 7.8%, all `bronze` | None |
 
 - **Both met both goals.** The session scheduler gave 19% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
-- **`gold` was lowest in minutes 15 to 40,** at 0.930, against 0.999 for the policy classes. An earlier development version had 0.975 there, with the same users. Late turns waited in the prefill engine, behind `bronze` prompts that had just been sent.
-- **The first 15 minutes were worse than the rest.** That is a known fault: see [After a start](#after-a-start).
-- **One request of 116,882 never ended for its client,** although the frontend had counted it as finished. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+- **`gold` was lowest in minutes 15 to 40,** at 0.954, against 0.999 for the policy classes. The published version before this one had 0.930 there, with the same users.
+- **Slightly more `bronze` users waited long than before the change:** 9.8% of them for 10 minutes or more. We had set 9.1% as our limit before the run. The difference is about 13 users, and we have not measured how much this figure varies between runs.
+- **One `bronze` request never ended for its client,** although the frontend had counted it as finished. It happened once in the run with the burst too, and in runs of other versions and of Duru. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
 
 #### Case A with a burst of silver users
 
-The same set-up with many new `silver` users at minute 30, seed 59. This was a development build with the same scheduler code. The policy classes ran beside it.
+The same set-up with many new `silver` users at minute 30, seed 59.
 
 | Minutes | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
 | --- | --- | --- |
-| 15 to 75 | 0.946 / 0.929 | 0.995 / 0.839 |
-| 30 to 35, the burst | 0.787 / 0.750 | 1.000 / 0.427 |
-| 35 to 40 | 0.869 / 0.881 | 0.990 / 0.719 |
+| 15 to 75 | 0.960 / 0.943 | 0.995 / 0.839 |
+| 30 to 35, the burst | 0.851 / 0.796 | 1.000 / 0.427 |
+| 35 to 40 | 0.917 / 0.929 | 0.990 / 0.719 |
 
-Weighted output on time was 17,070 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead.
+Weighted output on time was 17,220 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead. Before the change, `gold` had 0.787 in these five minutes.
 
 #### Case B
 
-Case B ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two prefill and two decode workers of four GPUs, and a Mooncake pool. The clients sent exact hints.
-
-- **Session scheduler:** a development build that is not public, with the example's policy. The plugin's code here is the same: only comments in it have changed since. Offline replay and the simulation suite were added later. For replay, ThunderAgent, Duru and the router crates also got small changes, which are not meant to change a live router. Case A above ran with them.
-- **Policy classes:** Dynamo's own, without a session scheduler. This column is from another run, with the same users (one seed), on an earlier build.
+Case B ran for 75 minutes on the same set-up as case A. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
 
 Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75.
 
 | Minutes 15-75 / 55-75 | Session scheduler | Policy classes |
 | --- | --- | --- |
-| `gold`, offered turns on time (goal 0.90) | 0.973 / 0.952 | 0.985 / 0.994 |
-| `silver`, offered turns on time (goal 0.70) | 0.870 / 0.771 | 0.000 / 0.000 |
-| `silver`, median time to first token (target 2 s) | 0.55 s / 0.74 s | 60 s / 78 s |
-| New `silver` families that were never let in | 243 of 729 / 140 of 237 | None: policy classes refuse nobody |
-| Output on time, weighted 2, 1 and 0.5, tokens a second | 22,950 / 20,850 | 7,760 / 7,610 |
-| All output, not weighted, tokens a second | 23,080 / 22,240 | 21,670 / 19,560 |
+| `gold`, offered turns on time (goal 0.90) | 0.977 / 0.973 | 0.985 / 0.994 |
+| `silver`, offered turns on time (goal 0.70) | 0.912 / 0.905 | 0.000 / 0.000 |
+| `silver`, median time to first token (target 2 s) | 0.49 s / 0.53 s | 60 s / 78 s |
+| New `silver` families that were never let in | 287 of 720 / 153 of 228 | None: policy classes refuse nobody |
+| Output on time, weighted 2, 1 and 0.5, tokens a second | 23,480 / 22,560 | 7,760 / 7,610 |
+| All output, not weighted, tokens a second | 23,000 / 21,980 | 21,670 / 19,560 |
 
-- **The session scheduler met both goals, but its last 20 minutes were its worst.** In minutes 64 to 75, 3,906 of 13,044 `silver` turns were late. `family_cap` had held 85% of them, for 2.7 seconds in the median, and 90% were subagent turns. That is a [known limit](#known-limits). `gold` had 87 late turns of 2,237. The scheduler had not held 75% of those: they waited for prefill, 1.7 seconds in the median against 0.2 for turns on time.
-- **An earlier version had a smaller dip in the same minutes,** with 776 late `silver` turns of 12,546. Prefill had about 15% fewer uncached prompt tokens to read in minutes 63 to 66 of that run. The two versions also differ in the wait limit of `gold` (600 seconds then, 180 now) and in the prefill settings that the scheduler is told.
-- **Over the whole hour the two versions show no clear difference.** In minutes 15 to 75 the earlier one had `silver` on time for 0.894 of offered turns and 23,050 tokens a second of weighted output, against 0.870 and 22,950. In minutes 55 to 75 it was 0.922 against 0.771. That is more than the [spread in simulation](#where-the-numbers-come-from), but we measured that spread over an hour, and 20 live minutes vary more. So we do not put the late dip down to the change of version.
+- **The session scheduler met both goals, also in the last 20 minutes.** The run before the change had `silver` at 0.870 over the hour and 0.771 in the last 20 minutes, with the same users. That is one run of each, so we do not say that the change caused all of it.
+- **More new `silver` families were never let in than in the run before the change:** 287 of 720, against 243 of 729. Two runs of one version have differed by 44 to 81 on this count. So this is not shown to come from the change, and not ruled out.
 - **We chose the settings of the policy classes.** `gold`, `silver` and `bronze` have a quantum of 8000, 2000 and 1000, and stop at a prefill load of 1.0, 0.95 and 0.85: see [`policy-classes.yaml`](../simulation/schedulers/policy-classes.yaml). The run also had a decode limit for each class, which the router ignores in disaggregated serving. Nobody else has reviewed these settings. Policy classes refuse nobody, so when `silver` does not fit, all its turns wait, 60 seconds in the median, and none is on time.
 - **Do not compare the two output rows with each other.** The first counts only tokens of turns that were on time, and counts a `gold` token twice and a `bronze` token half. The second counts every token once.
 - **The session scheduler keeps its promises to those it lets in by turning others away.** Read the on-time shares together with the families that were never let in.
-- **One run does not show much.** Four runs with these users, each with another version of the scheduler, gave `silver` 0.918, 0.888, 0.882 and 0.927 in minutes 15 to 54. The last is the one in the table. In simulation a tiny change of one setting moves case B by as much: see [Where the numbers come from](#where-the-numbers-come-from). So this does not rank the versions.
+- **One run does not show much.** Five runs with these users, each with another version of the scheduler, gave `silver` 0.918, 0.888, 0.882, 0.927 and 0.919 in minutes 15 to 54. The last is the one in the table. In simulation a tiny change of one setting moves case B by as much: see [Where the numbers come from](#where-the-numbers-come-from). So this does not rank the versions.
 
 [The scorer's guide](../scoring/README.md) explains the terms.
