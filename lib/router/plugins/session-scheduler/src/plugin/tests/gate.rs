@@ -719,6 +719,51 @@ async fn a_bronze_seated_turn_waits_its_tiers_own_hold() {
     );
 }
 
+/// Prefill room is asked for the family in front of each tenant, not for every waiting turn: the
+/// answer projects the prefill queues, and a turn behind its own tenant waits whatever it is.
+#[tokio::test(start_paused = true)]
+async fn prefill_room_is_asked_once_for_each_tenant() {
+    let mut s = scheduler(kv_only_tables(), 100_000_000);
+    let gate = s.dispatch_gate().unwrap();
+    let worker = WorkerWithDpRank::new(1, 0);
+    let a = ctx("a", "silver", false);
+    offer(&mut s, "a1", &a, 1_000);
+    gate.dispatched(&head("a1", &a), None);
+    let of = |i: usize| {
+        let c = ctx_class(&format!("z{i}"), "bronze", "best_effort");
+        let mut h = c.agent_headers().clone();
+        h.insert(
+            "x-dynamo-meta-tenant".to_owned(),
+            vec![format!("t{}", i % 2)],
+        );
+        c.with_agent_headers(Arc::new(h))
+    };
+    let waiting: Vec<_> = (0..40).map(|i| (format!("z{i}-1"), of(i))).collect();
+    for (i, (r, z)) in waiting.iter().enumerate() {
+        offer(&mut s, r, z, 9_000 + 16 * i);
+    }
+    let fill = |s: &SessionScheduler, n: usize| {
+        let mut state = s.inner().state.lock();
+        let now_s = state.secs(Instant::now());
+        let queue = &mut state.forecast.as_mut().unwrap().queue;
+        queue.set_workers(&[worker]);
+        for i in 0..n {
+            queue.sent(&format!("p{i}"), worker, 8_192, 0, 0, now_s);
+        }
+    };
+    fill(&s, 100);
+    for pass in 1..=2 {
+        for (r, z) in &waiting {
+            assert!(matches!(
+                gate.check(&head(r, z)),
+                DispatchDecision::Hold { .. }
+            ));
+        }
+        let asked = s.stats().decode_cap_holds_by.get("prefill").copied();
+        assert_eq!(asked, Some(2 * pass), "one for each tenant and pass");
+    }
+}
+
 /// A seated family's turn that waits for prefill (its tier has no goal) goes at the latest after
 /// its tier's own wait limit, however busy prefill still is.
 #[tokio::test(start_paused = true)]

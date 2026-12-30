@@ -109,6 +109,8 @@ The order is strict, so `floor_seats` is what keeps a lower tier served while a 
 | `min_seat_s` | seconds | 120 | `cycle` only: the seat time a family has before it gives its seat away. Not a minimum: it no longer applies once a family has waited half of `max_wait_s`. |
 | `keep_place_s` | seconds | absent: always | How long a family keeps its place after the scheduler took its seat. Only for a tier with [rotation admission](#early-refusal). |
 
+A tier with no `on_time` goal waits behind the tiers above it in `tier_order` that have one: each of its turns, also from a family that has a seat, is held while its prompt would make their next turn miss its TTFT target. A turn held this way is released at the latest at its own tier's `max_wait_s`, which is 3,600 s for bronze as shipped.
+
 > [!IMPORTANT]
 > With `keep_place_s` set, the scheduler may refuse people it already let in. A family that comes back later than that is judged like a new one.
 

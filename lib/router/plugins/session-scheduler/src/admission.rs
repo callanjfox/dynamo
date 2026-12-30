@@ -633,23 +633,31 @@ impl SeatInputs<'_> {
 
     /// The decode cap: may one more turn of `s` go to the engines? Past it a turn waits here, in
     /// service order, instead of in the decode engine's FCFS queue, which holds the decode KV
-    /// it pulled. Only the turns of a tier without a target wait for it. They also wait while
-    /// their prompt would make a turn of a class with a goal late ([`Self::makes_goals_late`]):
-    /// each turn is asked, since most of a new family's prompt tokens come after its first turn.
-    /// `at_limit`: the turn has waited its tier's wait limit, and its prompt holds it no longer.
-    pub fn decode_cap_check(&self, s: &Session, at_limit: bool) -> Result<(), HoldReason> {
+    /// it pulled. Only the turns of a tier without a target wait for it.
+    pub fn decode_cap_check(&self, s: &Session) -> Result<(), HoldReason> {
         if self.config.is_promised_tier(&s.tier) {
             return Ok(());
         }
         let room = self.decode_room(&s.class);
         if room.is_full() {
-            return Err(HoldReason::DecodeCap(room));
+            Err(HoldReason::DecodeCap(room))
+        } else {
+            Ok(())
         }
-        if !at_limit && self.makes_goals_late(s) {
-            let bound = DecodeCapBound::Prefill;
-            return Err(HoldReason::DecodeCap(DecodeRoom { bound, ..room }));
+    }
+
+    /// The prefill part of the decode cap: a turn of a tier without a target also waits while its
+    /// prompt would make a turn of a class with a goal late ([`Self::makes_goals_late`]). Each
+    /// turn is asked, since most of a new family's prompt tokens come after its first turn. It
+    /// projects the prefill queues, so the caller asks it last.
+    pub fn prefill_check(&self, s: &Session) -> Result<(), HoldReason> {
+        if self.config.is_promised_tier(&s.tier) || !self.makes_goals_late(s) {
+            return Ok(());
         }
-        Ok(())
+        Err(HoldReason::DecodeCap(DecodeRoom {
+            bound: DecodeCapBound::Prefill,
+            ..self.decode_room(&s.class)
+        }))
     }
 
     /// The decode cap holds each of this filler session's turns against the workers' limits, so
@@ -1450,9 +1458,9 @@ mod tests {
         let (gold, bronze) = (session("g", "gold", Instant::now(), 1000), filler_session());
         let mut i = inputs(&c, &table, pool(10_000_000, 0), None);
         i.decode_turn_s = 20.0;
-        assert!(i.decode_cap_check(&bronze, false).is_ok(), "no limit known");
+        assert!(i.decode_cap_check(&bronze).is_ok(), "no limit known");
         i.decode_slots = Some(5);
-        assert!(i.decode_cap_check(&bronze, false).is_ok());
+        assert!(i.decode_cap_check(&bronze).is_ok());
         assert_eq!(i.decode_queue_wait_s(&gold), 0.0);
         i.decode_slots = Some(4);
         let full = |in_flight| {
@@ -1462,12 +1470,12 @@ mod tests {
                 bound: DecodeCapBound::MaxNumSeqs,
             }))
         };
-        assert_eq!(i.decode_cap_check(&bronze, false), full(4));
-        assert!(i.decode_cap_check(&gold, false).is_ok());
+        assert_eq!(i.decode_cap_check(&bronze), full(4));
+        assert!(i.decode_cap_check(&gold).is_ok());
         // This turn is one over: one slot's wait, a 20 s turn over 4 slots.
         assert!((i.decode_queue_wait_s(&gold) - 5.0).abs() < 1e-9);
         i.pool.decode_active = Some(7);
-        assert_eq!(i.decode_cap_check(&bronze, false), full(7));
+        assert_eq!(i.decode_cap_check(&bronze), full(7));
         assert!((i.decode_queue_wait_s(&gold) - 20.0).abs() < 1e-9);
         i.decode_turn_s = 0.0;
         assert_eq!(i.decode_queue_wait_s(&gold), 0.0, "no turn has ended yet");
@@ -1604,7 +1612,7 @@ mod tests {
                 i.decode_slots = Some(1);
                 i.duty = &duty;
                 if cap {
-                    i.decode_cap_check(s, false)
+                    i.decode_cap_check(s)
                 } else {
                     i.compute_check(s)
                 }
@@ -1724,7 +1732,7 @@ mod tests {
         seat(&mut busy, "s", "silver", 1_000, true);
         let held = |table: &SessionTable, forecast: &Forecast, s: &Session| {
             let i = inputs(&c, table, huge_pool(), Some(forecast));
-            match i.decode_cap_check(s, false) {
+            match i.prefill_check(s) {
                 Ok(()) => false,
                 Err(HoldReason::DecodeCap(r)) => r.bound == DecodeCapBound::Prefill,
                 v => panic!("{v:?}"),
@@ -1747,15 +1755,13 @@ mod tests {
         waiting.insert(session("w", "silver", t0, 1_000));
         let i = inputs(&c, &waiting, huge_pool(), Some(&queued));
         assert_eq!(i.tightest_live_ttft_s(&new), Some(8.0));
-        // At its own wait limit the turn goes.
-        assert!(i.decode_cap_check(&new, false).is_err());
-        assert!(i.decode_cap_check(&new, true).is_ok());
+        assert!(i.prefill_check(&new).is_err());
         // `tier_order` says who is ahead: a tier below the turn's own holds nothing.
         let mut last = c.clone();
         last.admission.fairness.tier_order = ["gold", "bronze", "silver"].map(String::from).into();
         let i = inputs(&last, &waiting, huge_pool(), Some(&queued));
         assert_eq!(i.tightest_live_ttft_s(&new), None);
-        assert!(i.decode_cap_check(&new, false).is_ok());
+        assert!(i.prefill_check(&new).is_ok());
     }
 
     #[test]

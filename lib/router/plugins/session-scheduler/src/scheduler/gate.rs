@@ -348,7 +348,15 @@ impl State {
         // A turn with a seat has no due time, so its wait is measured from its own arrival.
         let inputs = self.seat_inputs(now);
         let limit = classify::due_at(&self.config, &s.tier, turn.ingress);
-        if let Err(hold) = inputs.decode_cap_check(s, now + FIT_AT_LIMIT_LEAD >= limit) {
+        let capped = inputs.decode_cap_check(s).and_then(|()| {
+            // The order first: it is a lookup, and the prefill part projects the queues. A turn
+            // behind its own tenant's head is held below, whatever prefill has room for.
+            if now + FIT_AT_LIMIT_LEAD >= limit || self.waits_behind_own_tenant(s, turn, now) {
+                return Ok(());
+            }
+            inputs.prefill_check(s)
+        });
+        if let Err(hold) = capped {
             self.note_decode_cap_hold(turn, &hold, inputs.decode_slots, now);
             // The plugin holds it: it holds its place again.
             self.gate_mark.set(Some((s.id.clone(), false)));
@@ -445,6 +453,16 @@ impl State {
                 until: Some(turn.due_at.unwrap_or_else(recheck)),
             }
         }
+    }
+
+    /// Whether `s`'s turn needs a seat first and its family waits behind another of its own
+    /// tenant, so the order alone holds it ([`Self::seat_verdict`]). Not in the last moment before
+    /// its due time, when a turn may go out of order.
+    fn waits_behind_own_tenant(&self, s: &Session, turn: &Turn, now: Instant) -> bool {
+        let root = self.table.root_of(s);
+        turn.due_at.is_none_or(|due| now + FIT_AT_LIMIT_LEAD < due)
+            && root.ended_seat.is_none()
+            && self.table.held_by_own_tenant(root, now)
     }
 
     /// Whether waiter `s`'s last verdict was `behind_earlier` and it still waits behind a
