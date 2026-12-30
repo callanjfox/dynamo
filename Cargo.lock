@@ -3413,6 +3413,7 @@ version = "1.9.0"
 dependencies = [
  "aisim-core",
  "anyhow",
+ "async-trait",
  "blake3",
  "bytes",
  "dashmap",

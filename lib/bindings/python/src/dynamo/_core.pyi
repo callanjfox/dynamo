@@ -2976,6 +2976,10 @@ def run_mocker_offline_replay(
     kv_event_lag_ms: Optional[float] = None,
     deterministic: bool = False,
     conversation_affinity: Optional[Dict[str, Any]] = None,
+    users_schedule: Optional[str | os.PathLike[str]] = None,
+    refusal_log_path: Optional[str | os.PathLike[str]] = None,
+    overlap_refresh_after_s: Optional[float] = None,
+    handoff_latency_ms: float = 0.0,
 ) -> _OfflineReplayResult:
     """Replay offline the workload AISim's traffic builder makes from ``traffic``.
 
@@ -2983,8 +2987,26 @@ def run_mocker_offline_replay(
     (``aisim.runner.materialize_runtime_traffic``), so both stacks replay the
     same requests. The traffic carries its cap on the requests in flight and
     its ``max_sim_time_ms``; a ``kv_capacity_fraction`` load is sized from the
-    workers' KV capacity. The other arguments work as in
+    workers' KV capacity. The arguments that are not below work as in
     ``run_mocker_trace_replay``.
+
+    ``users_schedule`` is a ``schedule.json`` of AISim's closed-loop users, which
+    replaces the workload of ``traffic``. Each user plays its sessions one after
+    another until the schedule's horizon, and sends a request that the router
+    refuses again after 2 s, then after twice the last wait up to 30 s.
+
+    ``refusal_log_path`` gets one JSON line per offer, refusal and retry of a
+    request. It needs a router policy file with a ``request_classifier``.
+
+    ``overlap_refresh_after_s`` reads the cached prefix of a request that waited
+    this long in the router queue again as it leaves, as a live router does after
+    ``DYN_ROUTER_OVERLAP_REFRESH_AFTER_SECS``. ``None`` keeps what it was when the
+    request arrived.
+
+    ``handoff_latency_ms`` is a fixed time that every prefill-to-decode hand-off
+    takes on top of its size-based transfer.
+
+    All but the last need ``router_mode="kv_router"``.
     """
     ...
 
