@@ -24,6 +24,9 @@ No scheduler here is best for every case. Start from what you need: promises to 
 | `thunderagent` | Keeping agent programs' KV on the GPUs while they use tools | No | No | No | GPU KV of the prefill workers |
 | `duru` | Slowing every agent down by the same factor | No | No | No | The same as ThunderAgent |
 
+> [!WARNING]
+> **All results for ThunderAgent and Duru on this page are being rerun. Do not use them.** Our simulation told both schedulers which prompt tokens were already cached. The live router does not: they do not ask for that, so it counts whole prompts. The count of prefill work in progress was therefore too low for them. We also chose Duru's `prefill_busy_threshold_frac` on that simulation, and on a real router it may hold back far more than intended. This is a fault in our simulation and our settings, not in ThunderAgent or Duru.
+
 > [!IMPORTANT]
 > **ThunderAgent and Duru run here outside what their authors describe.** ThunderAgent's guide covers aggregated workers and counts GPU KV only. These cells have separate prefill and decode workers and a shared KV pool. Neither team has reviewed the settings: they are ours. The session scheduler was tuned on these scenarios. ThunderAgent and Duru are not told any tier or target, so shares on target measure something they do not aim for. Repeat this note beside every table that you share.
 
@@ -114,6 +117,8 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 
 **Case A: gold and silver fit, bronze fills the rest**
 
+**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
+
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered |
@@ -129,6 +134,8 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 The last column counts users who had no answer when the run ended, over the whole run. Everyone in it came after minute 75. For the session scheduler told 8 s / 40 ms, 139 of the 141 and 105 of the 108 were bronze, which it serves last. The users who waited 10 minutes or more there were all bronze too.
 
 **Case B: silver does not fit**
+
+**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
 
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
@@ -177,6 +184,8 @@ python3 experience.py agents ../simulation/out/small-and-large-agents-s59 \
 Slowdown is the time an agent has a request in progress, waiting in the router included and tools not, divided by the same time when it runs alone.
 
 Each cell has two seeds, 53 / 59.
+
+**The ThunderAgent and Duru rows are being rerun: do not use them.** See [the notice](#the-schedulers).
 
 **Simulated. We chose the settings, and the teams behind ThunderAgent and Duru have not reviewed them. Both run here outside what their authors describe.**
 
