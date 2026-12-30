@@ -146,6 +146,8 @@ pub struct QueueModel {
     wait_cal: Calibrator,
     /// (worker, new, prefix) -> projected prefill end, plugin seconds; cleared on any change.
     memo: RefCell<HashMap<(WorkerWithDpRank, u64, u64), f64>>,
+    /// The ends [`Self::ttft_behind_s`] projected, by (new, prefix); cleared with `memo`.
+    behind: RefCell<HashMap<(u64, u64), f64>>,
 }
 
 impl Clone for QueueModel {
@@ -162,6 +164,7 @@ impl Clone for QueueModel {
             clock_offset: self.clock_offset,
             wait_cal: self.wait_cal.clone(),
             memo: RefCell::new(HashMap::new()),
+            behind: RefCell::new(HashMap::new()),
         }
     }
 }
@@ -238,11 +241,13 @@ impl QueueModel {
             load_rate: (0.0, 0.0, None),
             clock_offset: None,
             memo: RefCell::new(HashMap::new()),
+            behind: RefCell::new(HashMap::new()),
         }
     }
 
     fn changed(&self) {
         self.memo.borrow_mut().clear();
+        self.behind.borrow_mut().clear();
     }
 
     fn worker(&mut self, w: WorkerWithDpRank) -> &mut WorkerQueue {
@@ -298,22 +303,23 @@ impl QueueModel {
         self.overhead.predict([1.0, isl as f64 / 1e5])
     }
 
-    /// One worker's projection with an extra request of `new` tokens over `prefix` arriving at
-    /// `extra_at` (None: the queue alone). Returns the projection and the extra's prefill end.
+    /// One worker's projection with `extra` requests, each `new` tokens over `prefix` arriving at
+    /// a time, behind its queue in that order. Returns the projection and the last extra's prefill
+    /// end.
     fn simulate(
         &self,
         q: &WorkerQueue,
         now_s: f64,
-        extra: Option<(u64, u64, f64)>,
+        extra: &[(u64, u64, f64)],
     ) -> (Projection, Option<f64>) {
         // (left, arrived, ready) and the prefix each request reads, in queue order.
-        let mut reqs: Vec<(u64, f64, f64)> = Vec::with_capacity(q.requests.len() + 1);
-        let mut prefix: Vec<u64> = Vec::with_capacity(q.requests.len() + 1);
+        let mut reqs: Vec<(u64, f64, f64)> = Vec::with_capacity(q.requests.len() + extra.len());
+        let mut prefix: Vec<u64> = Vec::with_capacity(q.requests.len() + extra.len());
         for r in &q.requests {
             reqs.push((r.left(), r.arrived_s, r.ready_s));
             prefix.push(r.computed);
         }
-        if let Some((new, pre, at)) = extra {
+        for &(new, pre, at) in extra {
             reqs.push((new.max(1), at, at));
             prefix.push(pre);
         }
@@ -399,7 +405,7 @@ impl QueueModel {
             passes += 1;
         }
         proj.idle_from_s = t.max(now_s);
-        let extra_end = extra.map(|_| finish.last().copied().flatten().unwrap_or(t));
+        let extra_end = (!extra.is_empty()).then(|| finish.last().copied().flatten().unwrap_or(t));
         proj.finish = q
             .requests
             .iter()
@@ -428,7 +434,7 @@ impl QueueModel {
             // earlier than its own prefill from now.
             return end.max(now_s + self.alone_prefill_s(new, prefix));
         }
-        let (_, end) = self.simulate(q, now_s, Some((new, prefix, now_s)));
+        let (_, end) = self.simulate(q, now_s, &[(new, prefix, now_s)]);
         let end = end.unwrap_or(now_s).max(now_s);
         if store {
             self.memo.borrow_mut().insert(key, end);
@@ -470,12 +476,43 @@ impl QueueModel {
         let Some((_, end)) = self.best_worker_with(now_s, new, prefix, store) else {
             return self.alone_prefill_s(new, prefix);
         };
+        self.calibrated_wait_s(now_s, end, self.alone_prefill_s(new, prefix))
+    }
+
+    /// The wait from now to a projected prefill `end`, of which `alone_s` is the request's own
+    /// prefill, plus the send lag.
+    fn calibrated_wait_s(&self, now_s: f64, end: f64, alone_s: f64) -> f64 {
         let wait = (end - now_s).max(0.0);
         // Only the queueing part is scaled: later arrivals share the passes (the adaptive cap)
         // and the projection, which assumes none, is short by about that.
-        let own = self.alone_prefill_s(new, prefix).min(wait);
+        let own = alone_s.min(wait);
         let wait = own + (wait - own) * self.wait_cal.ratio(now_s);
         self.send_lag_s(now_s) + wait
+    }
+
+    /// TTFT of the shortest turn that arrives right behind a request of `new` tokens over
+    /// `prefix`, on the worker where that request would finish prefill first. A long prompt on a
+    /// free worker costs it one shared pass; several of them fill the passes and it waits. As
+    /// [`Self::peek_ttft_s`] it leaves every other projection as it was. Its own are kept until the
+    /// queues change: a held turn is asked again on each notify.
+    pub fn ttft_behind_s(&self, now_s: f64, new: u64, prefix: u64) -> f64 {
+        let alone_s = self.alone_prefill_s(1, 0);
+        let hit = self.behind.borrow().get(&(new, prefix)).copied();
+        let end = match hit {
+            Some(end) => end.max(now_s + alone_s),
+            None => {
+                let end = self
+                    .best_worker_with(now_s, new, prefix, false)
+                    .and_then(|(w, _)| {
+                        let extra = [(new, prefix, now_s), (1, 0, now_s)];
+                        self.simulate(self.workers.get(&w)?, now_s, &extra).1
+                    })
+                    .unwrap_or(now_s);
+                self.behind.borrow_mut().insert((new, prefix), end);
+                end
+            }
+        };
+        self.calibrated_wait_s(now_s, end, alone_s) + self.overhead_s(1)
     }
 
     /// TTFT for a turn of `new` over `prefix` arriving now: the wait, then the overhead.
@@ -754,14 +791,14 @@ impl QueueModel {
 
     /// One worker's projection now, with no later arrivals (the P/D gate's view).
     pub fn projection(&self, w: &WorkerWithDpRank, now_s: f64) -> Option<Projection> {
-        self.workers.get(w).map(|q| self.simulate(q, now_s, None).0)
+        self.workers.get(w).map(|q| self.simulate(q, now_s, &[]).0)
     }
 
     /// Every worker's projection now.
     pub fn projections(&self, now_s: f64) -> Vec<(WorkerWithDpRank, Projection)> {
         self.workers
             .iter()
-            .map(|(w, q)| (*w, self.simulate(q, now_s, None).0))
+            .map(|(w, q)| (*w, self.simulate(q, now_s, &[]).0))
             .collect()
     }
 
@@ -869,6 +906,26 @@ mod tests {
         assert_eq!(m.modelled(), 3, "sent moves, never duplicates");
         m.forget("c");
         assert_eq!(m.modelled(), 2);
+    }
+
+    /// One long prompt shares its passes with the turn behind it; many fill them.
+    #[test]
+    fn a_turn_behind_one_long_prompt_waits_a_pass_and_behind_many_a_queue() {
+        let cfg = QueueModelConfig {
+            budget_tokens: 65_536,
+            long_prefill_tokens: 8192,
+            adaptive: false,
+        };
+        let mut m = model();
+        m.cfg = cfg;
+        let (new, own) = (200_000, m.ttft_s(10.0, 200_000, 0));
+        let first = m.ttft_behind_s(10.0, new, 0);
+        assert!(first < own / 4.0, "{first} of {own}");
+        for i in 0..16 {
+            m.sent(&format!("q{i}"), w(i % 2), new, 0, 0, 10.0);
+        }
+        let queued = m.ttft_behind_s(10.0, new, 0);
+        assert!(queued > own, "{queued} of {own}");
     }
 
     /// `peek_ttft_s` (the metrics' gate TTFT) is a pure read. A later projection is

@@ -719,6 +719,49 @@ async fn a_bronze_seated_turn_waits_its_tiers_own_hold() {
     );
 }
 
+/// A seated family's turn that waits for prefill (its tier has no goal) goes at the latest after
+/// its tier's own wait limit, however busy prefill still is.
+#[tokio::test(start_paused = true)]
+async fn a_seated_turn_held_for_prefill_goes_at_its_tiers_wait_limit() {
+    let mut s = scheduler(kv_only_tables(), 100_000_000);
+    let gate = s.dispatch_gate().unwrap();
+    let worker = WorkerWithDpRank::new(1, 0);
+    let (z, a) = (
+        ctx_class("z", "bronze", "best_effort"),
+        ctx("a", "silver", false),
+    );
+    offer(&mut s, "z1", &z, 1_000);
+    gate.dispatched(&head("z1", &z), None);
+    complete(&mut s, "z1", 1_000).await;
+    offer(&mut s, "a1", &a, 1_000);
+    gate.dispatched(&head("a1", &a), None);
+    offer(&mut s, "z2", &z, 9_000);
+    let fill = |s: &SessionScheduler, tag: &str| {
+        let mut state = s.inner().state.lock();
+        let now_s = state.secs(Instant::now());
+        let queue = &mut state.forecast.as_mut().unwrap().queue;
+        queue.set_workers(&[worker]);
+        for i in 0..100 {
+            queue.sent(&format!("{tag}{i}"), worker, 8_192, 0, 0, now_s);
+        }
+    };
+    let held = |s: &SessionScheduler| {
+        let hold = matches!(gate.check(&head("z2", &z)), DispatchDecision::Hold { .. });
+        let state = s.inner().state.lock();
+        assert!(state.table.get("z").unwrap().is_seated());
+        assert_eq!(state.turns["z2"].held_by.get(), hold.then_some("prefill"));
+        hold
+    };
+    assert!(!held(&s), "a free prefill worker");
+    fill(&s, "p");
+    assert!(held(&s));
+    tokio::time::advance(Duration::from_secs(3_598)).await;
+    fill(&s, "q");
+    assert!(held(&s));
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert!(!held(&s), "past its wait limit");
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_promised_tiers_seated_turn_is_never_held_on_hot() {
     // Case E: HOT full of in-flight turns held every gold turn up to the gate's 10 s,

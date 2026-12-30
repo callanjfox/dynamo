@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use super::{FIT_AT_LIMIT_LEAD, State, Turn};
 use crate::admission::{HoldReason, SeatInputs, SeatNeed};
-use crate::classify::session_id;
+use crate::classify::{self, session_id};
 use crate::decision_log::{Ahead, KvPicture, Verdict};
 use crate::fairness;
 use crate::rotation::BACKLOG_WAIT_S;
@@ -345,8 +345,10 @@ impl State {
         // Past the decode cap no turn of a tier without a target goes; it is asked again
         // on the next notify (a turn ending frees a slot), or at the latest at its due time or
         // after [`STEP_S`].
+        // A turn with a seat has no due time, so its wait is measured from its own arrival.
         let inputs = self.seat_inputs(now);
-        if let Err(hold) = inputs.decode_cap_check(s) {
+        let limit = classify::due_at(&self.config, &s.tier, turn.ingress);
+        if let Err(hold) = inputs.decode_cap_check(s, now + FIT_AT_LIMIT_LEAD >= limit) {
             self.note_decode_cap_hold(turn, &hold, inputs.decode_slots, now);
             // The plugin holds it: it holds its place again.
             self.gate_mark.set(Some((s.id.clone(), false)));

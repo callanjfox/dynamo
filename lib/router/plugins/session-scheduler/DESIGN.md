@@ -104,11 +104,13 @@ The order is strict: a lower tier of a class gets its `floor_seats`, and what th
 | `prefill_rho` | Prefill use of the last 120 s is over the class's `rate_thresholds` | `protect` tiers, a tier under its floor |
 | `protect_cap` | A `protect` tier is at its own seat cap | A tier under its floor |
 | `family_cap` | The pool is full and the family already runs its share of turns | A family with no turn in flight |
-| `decode_cap` | No decode worker has a free slot | Turns of tiers with a goal |
+| `decode_cap` | No decode worker has a free slot, or the turn's prompt would make a turn right behind it miss the tightest first-token target of the tiers above it that have a goal | Turns of tiers with a goal |
 
 `decode_cap` holds a turn, not a waiting session. It is not in the hold log, `holds_total` or `held_sessions`. The stats line counts it under `decode_cap_holds`, and at debug level the frontend log says `decode cap holding` and `decode cap released`.
 
-`held_turns` counts the turns the gate holds now although their family has a seat, for any reason (`decode_cap` by the limit that binds: `forecast` or `max_num_seqs`). Each turn keeps the gate's last answer, and the 10 s state refresh counts them. A session without a seat is not in it. A `family_cap` hold is in `held_sessions` too.
+The `prefill` part of it asks about the turn behind, not about the turn's own first token. The engine shares a pass between prompts, so one long prompt on a free worker costs a turn behind it one pass, and several together cost it a queue. `prefill_rho` limits the average over 120 s and new seats only. This limits what goes at once, for every turn of a tier without a goal, because most of a new family's prompt tokens come after its first turn. It counts only tiers with a goal that come before the turn's own in `tier_order`: while none of them has a turn waiting or running, it holds nothing. It never holds a turn longer than the turn's own tier's `max_wait_s`.
+
+`held_turns` counts the turns the gate holds now although their family has a seat, for any reason (`decode_cap` by what binds: `forecast`, `max_num_seqs` or `prefill`). Each turn keeps the gate's last answer, and the 10 s state refresh counts them. A session without a seat is not in it. A `family_cap` hold is in `held_sessions` too.
 
 The same refresh shows two of the loads the rules above compare with a limit: `prefill_use_ratio` with `prefill_use_limit_ratio` (`prefill_rho`), and `decode_limit_turns` (`decode_cap`).
 

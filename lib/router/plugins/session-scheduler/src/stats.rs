@@ -34,7 +34,13 @@ pub const HOLD_REASONS: [&str; 8] = [
 
 /// The reasons the gate holds a turn of a family that has a seat: the decode cap by the limit that
 /// binds ([`crate::admission::DecodeCapBound::key`]), KV room, and the family's share of turns.
-pub const TURN_HOLD_REASONS: [&str; 4] = ["max_num_seqs", "forecast", "kv_budget", "family_cap"];
+pub const TURN_HOLD_REASONS: [&str; 5] = [
+    "max_num_seqs",
+    "forecast",
+    "prefill",
+    "kv_budget",
+    "family_cap",
+];
 
 /// One hold reason's counts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]

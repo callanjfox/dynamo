@@ -104,6 +104,8 @@ pub enum DecodeCapBound {
     MaxNumSeqs,
     /// The scheduler's limits per worker ([`crate::worker_limits`]).
     Forecast,
+    /// Not a limit on decode: the turn's prompt would make a turn of a class with a goal late.
+    Prefill,
 }
 
 impl DecodeCapBound {
@@ -112,6 +114,7 @@ impl DecodeCapBound {
         match self {
             Self::MaxNumSeqs => "max_num_seqs",
             Self::Forecast => "forecast",
+            Self::Prefill => "prefill",
         }
     }
 }
@@ -630,11 +633,21 @@ impl SeatInputs<'_> {
 
     /// The decode cap: may one more turn of `s` go to the engines? Past it a turn waits here, in
     /// service order, instead of in the decode engine's FCFS queue, which holds the decode KV
-    /// it pulled. Only the turns of a tier without a target wait for it.
-    pub fn decode_cap_check(&self, s: &Session) -> Result<(), HoldReason> {
+    /// it pulled. Only the turns of a tier without a target wait for it. They also wait while
+    /// their prompt would make a turn of a class with a goal late ([`Self::makes_goals_late`]):
+    /// each turn is asked, since most of a new family's prompt tokens come after its first turn.
+    /// `at_limit`: the turn has waited its tier's wait limit, and its prompt holds it no longer.
+    pub fn decode_cap_check(&self, s: &Session, at_limit: bool) -> Result<(), HoldReason> {
+        if self.config.is_promised_tier(&s.tier) {
+            return Ok(());
+        }
         let room = self.decode_room(&s.class);
-        if !self.config.is_promised_tier(&s.tier) && room.is_full() {
+        if room.is_full() {
             return Err(HoldReason::DecodeCap(room));
+        }
+        if !at_limit && self.makes_goals_late(s) {
+            let bound = DecodeCapBound::Prefill;
+            return Err(HoldReason::DecodeCap(DecodeRoom { bound, ..room }));
         }
         Ok(())
     }
@@ -715,6 +728,36 @@ impl SeatInputs<'_> {
             .iter()
             .filter_map(|(_, class, _)| self.config.service_level(class)?.itl_s())
             .reduce(f64::min)
+    }
+
+    /// The tightest TTFT target among the promised pairs of the tiers above `s`'s in `tier_order`
+    /// that have a turn waiting or in flight, seconds.
+    fn tightest_live_ttft_s(&self, s: &Session) -> Option<f64> {
+        let rank = self.config.shed_rank(&s.tier);
+        self.config
+            .promised_pairs()
+            .iter()
+            .filter(|(tier, class, _)| {
+                let pair = self.table.pair_load(class, tier);
+                // The class's tokens leave out a waiter whose client is away between retries.
+                let waits = pair.waiting > 0 && self.table.class_load(class).waiting_tokens > 0;
+                self.config.shed_rank(tier) > rank && (pair.in_flight > 0 || waits)
+            })
+            .filter_map(|(_, class, _)| self.config.service_level(class)?.ttft())
+            .map(|t| t.as_secs_f64())
+            .reduce(f64::min)
+    }
+
+    /// Whether the prompt of `s`'s turn would make a turn that arrives behind it miss the tightest
+    /// target of [`Self::tightest_live_ttft_s`]. It looks at the turn behind, not at its own first
+    /// token, so a long prompt goes when prefill has room for others beside it. With no such turn
+    /// waiting or in flight, nobody is behind it.
+    fn makes_goals_late(&self, s: &Session) -> bool {
+        let (Some(forecast), Some(limit_s)) = (self.forecast, self.tightest_live_ttft_s(s)) else {
+            return false;
+        };
+        let (new, cached) = Self::prefill_split(s);
+        forecast.queue.ttft_behind_s(self.now_s, new, cached) > limit_s
     }
 
     /// Mean context of the turns in flight with this one added. Only turns in flight are in
@@ -1407,9 +1450,9 @@ mod tests {
         let (gold, bronze) = (session("g", "gold", Instant::now(), 1000), filler_session());
         let mut i = inputs(&c, &table, pool(10_000_000, 0), None);
         i.decode_turn_s = 20.0;
-        assert!(i.decode_cap_check(&bronze).is_ok(), "no limit known");
+        assert!(i.decode_cap_check(&bronze, false).is_ok(), "no limit known");
         i.decode_slots = Some(5);
-        assert!(i.decode_cap_check(&bronze).is_ok());
+        assert!(i.decode_cap_check(&bronze, false).is_ok());
         assert_eq!(i.decode_queue_wait_s(&gold), 0.0);
         i.decode_slots = Some(4);
         let full = |in_flight| {
@@ -1419,12 +1462,12 @@ mod tests {
                 bound: DecodeCapBound::MaxNumSeqs,
             }))
         };
-        assert_eq!(i.decode_cap_check(&bronze), full(4));
-        assert!(i.decode_cap_check(&gold).is_ok());
+        assert_eq!(i.decode_cap_check(&bronze, false), full(4));
+        assert!(i.decode_cap_check(&gold, false).is_ok());
         // This turn is one over: one slot's wait, a 20 s turn over 4 slots.
         assert!((i.decode_queue_wait_s(&gold) - 5.0).abs() < 1e-9);
         i.pool.decode_active = Some(7);
-        assert_eq!(i.decode_cap_check(&bronze), full(7));
+        assert_eq!(i.decode_cap_check(&bronze, false), full(7));
         assert!((i.decode_queue_wait_s(&gold) - 20.0).abs() < 1e-9);
         i.decode_turn_s = 0.0;
         assert_eq!(i.decode_queue_wait_s(&gold), 0.0, "no turn has ended yet");
@@ -1561,7 +1604,7 @@ mod tests {
                 i.decode_slots = Some(1);
                 i.duty = &duty;
                 if cap {
-                    i.decode_cap_check(s)
+                    i.decode_cap_check(s, false)
                 } else {
                     i.compute_check(s)
                 }
@@ -1665,6 +1708,54 @@ mod tests {
             i.family_check(b0).is_ok(),
             "the forecast's mean batch has room"
         );
+    }
+
+    /// A turn without a goal is held while its prompt would make a turn behind it late, seated or
+    /// not, and only while a class with a goal has a turn waiting or in flight. A turn of a class
+    /// with a goal is never held for it.
+    #[test]
+    fn a_turn_without_a_goal_waits_while_its_prompt_would_make_the_goals_late() {
+        let c = kv_only();
+        let free = m1_forecast(&m1());
+        let queued = behind(&free, 50);
+        let t0 = Instant::now();
+        let new = best_effort("b", t0, 8_192);
+        let mut busy = SessionTable::new(64);
+        seat(&mut busy, "s", "silver", 1_000, true);
+        let held = |table: &SessionTable, forecast: &Forecast, s: &Session| {
+            let i = inputs(&c, table, huge_pool(), Some(forecast));
+            match i.decode_cap_check(s, false) {
+                Ok(()) => false,
+                Err(HoldReason::DecodeCap(r)) => r.bound == DecodeCapBound::Prefill,
+                v => panic!("{v:?}"),
+            }
+        };
+        assert!(!held(&busy, &free, &new), "a free prefill pool");
+        assert!(held(&busy, &queued, &new), "a queue past the target");
+        let mut seated = new.clone();
+        seated.state = SeatState::Seated;
+        assert!(held(&busy, &queued, &seated), "a seated family's next turn");
+        let silver = session("w", "silver", t0, 8_192);
+        assert!(!held(&busy, &queued, &silver));
+        // Nobody with a goal: seated and thinking, or not there at all.
+        let mut thinking = SessionTable::new(64);
+        seat(&mut thinking, "s", "silver", 1_000, false);
+        assert!(!held(&thinking, &queued, &new), "a seat without a turn");
+        assert!(!held(&SessionTable::new(64), &queued, &new), "nobody");
+        // A waiter of a class with a goal counts as much as a turn in flight.
+        let mut waiting = SessionTable::new(64);
+        waiting.insert(session("w", "silver", t0, 1_000));
+        let i = inputs(&c, &waiting, huge_pool(), Some(&queued));
+        assert_eq!(i.tightest_live_ttft_s(&new), Some(8.0));
+        // At its own wait limit the turn goes.
+        assert!(i.decode_cap_check(&new, false).is_err());
+        assert!(i.decode_cap_check(&new, true).is_ok());
+        // `tier_order` says who is ahead: a tier below the turn's own holds nothing.
+        let mut last = c.clone();
+        last.admission.fairness.tier_order = ["gold", "bronze", "silver"].map(String::from).into();
+        let i = inputs(&last, &waiting, huge_pool(), Some(&queued));
+        assert_eq!(i.tightest_live_ttft_s(&new), None);
+        assert!(i.decode_cap_check(&new, false).is_ok());
     }
 
     #[test]
