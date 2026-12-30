@@ -87,7 +87,7 @@ What is the same for all four: the users and when they come, the engines and the
 
 Users wait for their answers before they go on. So a slow scheduler also gets fewer turns, and the same user can send more turns on one scheduler than on another.
 
-**How long a turn can wait.** ThunderAgent lets a turn in without room once it has waited 1,800 seconds (`resume_timeout_seconds`). Duru does not use that limit and has none in time. It lets a turn in without room when its agent has been served too little for its work (`alpha`, 1 by default), however long that takes. So a wait under Duru can be longer than 1,800 seconds.
+**How long a turn can wait.** ThunderAgent lets a turn in without room once it has waited 1,800 seconds (`resume_timeout_seconds`). Duru does not use that limit and has none in time. It lets a turn in without room when its agent has been served too little for its work (`alpha`, 1 by default), however long that takes. So a wait under Duru can be longer than 1,800 seconds. The simulated users wait as long as it takes. A real client may give up first: on a cluster, set its read timeout above these waits, as [Run a case on a cluster](run-a-case-on-a-cluster.md#4-start-the-load-client) says.
 
 ## The scenarios
 

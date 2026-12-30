@@ -123,6 +123,8 @@ The first turn goes out 3 minutes later, when every process has read the schedul
 | `--hint-noise 0` | Exact hints, as in the simulated cell. **The client's default is 0.2**, which makes each hint up to 20% wrong |
 | `--metrics-port` | Live metrics on ports 9400 to 9403, for the **Load client** row of the [dashboard](../observability/README.md#what-prometheus-must-scrape). Its panel **What agents are doing** also needs `--metrics-per-agent` |
 
+**For ThunderAgent or Duru, add `--read-timeout-seconds 7200`** to the `aiperf session-replay run` command. The client fails a request when the server sends nothing for 1,800 seconds, its default. That is just as long as ThunderAgent holds a turn, and Duru has no limit, so turns that they hold would count as failed. Use the same value for every scheduler that you compare.
+
 A turn that gets a 429 is sent again after 2 seconds, then 4, up to every 30. [The client's guide](https://github.com/callanjfox/aiperf/blob/c6bf23d7a3cfd38a5f331de17d82db382840a918/docs/tutorials/session-replay.md) has all options, the headers it sends and the format of its records.
 
 Watch the run on the dashboard, or count the finished turns:
