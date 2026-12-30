@@ -179,6 +179,9 @@ pub struct TierTuning {
     pub kv_reserve: Option<f64>,
     pub floor_seats: Option<u32>,
     pub gate_share: Option<f64>,
+    /// `false`: a family's further turns go at once, however many it runs and however full decode
+    /// is. Default: `false` for a `protect` tier, `true` for the others.
+    pub family_cap: Option<bool>,
 }
 
 /// A setting the file no longer has. Reading one is an error that says what to write instead.
@@ -302,6 +305,7 @@ impl PolicyParameters {
                     kv_reserve: tuning.kv_reserve.unwrap_or(kv_reserve),
                     floor_seats: tuning.floor_seats.unwrap_or(floor_seats),
                     gate_share: tuning.gate_share.unwrap_or(gate_share),
+                    family_cap: tuning.family_cap,
                 },
             );
             within_tier.insert(
@@ -780,7 +784,7 @@ mod tests {
                 "{default_tier: silver, hot_share: 0.8, total_headroom: 0.7, decode_headroom: 0.6, \
                  admit_below: 0.5, let_in_on_time: 0.8, idle_end_s: 60, max_requests: 9, \
                  rate_thresholds: {best_effort: 0.4}, \
-                 tiers: {gold: {kv_reserve: 0.1, floor_seats: 5, gate_share: 0.9}}, \
+                 tiers: {gold: {kv_reserve: 0.1, floor_seats: 5, gate_share: 0.9, family_cap: true}}, \
                  rotation_admission_tiers: [bronze]}",
             )
         })
@@ -805,6 +809,8 @@ mod tests {
             ),
             (&0.1.into(), &5.into(), &0.9.into())
         );
+        assert_eq!(gold["family_cap"], true);
+        assert!(a["tenant_tiers"]["silver"]["family_cap"].is_null());
         // A share tier can refuse early, at its own wait limit.
         assert_eq!(
             a["rotation_admission"],

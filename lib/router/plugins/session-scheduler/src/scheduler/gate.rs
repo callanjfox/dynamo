@@ -578,8 +578,8 @@ impl State {
     /// promised pair's turn is never held on HOT: a 10 s
     /// hold over an 8 s TTFT would make every full hold a miss.
     ///
-    /// A turn of a family already running a turn goes
-    /// only within the family's share ([`SeatInputs::family_check`]), whatever its tier; held, it
+    /// A turn of a family already running a turn goes only within the family's share
+    /// ([`SeatInputs::family_check`]), unless its tier has no family cap; held, it
     /// is asked again at the next notify (a family turn finishing) or after [`STEP_S`],
     /// and is never refused (a seated session's turn has no due time).
     fn seated_turn(&self, s: &Session, turn: &Turn, now: Instant) -> DispatchDecision {

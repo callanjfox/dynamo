@@ -103,7 +103,7 @@ The order is strict: a lower tier of a class gets its `floor_seats`, and what th
 | `livecap` | The turns it would add, at its class's measured duty, are more than decode runs on time | `protect` tiers, a tier under its floor, filler that is limited by turn |
 | `prefill_rho` | Prefill use of the last 120 s is over the class's `rate_thresholds` | `protect` tiers, a tier under its floor |
 | `protect_cap` | A `protect` tier is at its own seat cap | A tier under its floor |
-| `family_cap` | The pool is full and the family already runs its share of turns | A family with no turn in flight |
+| `family_cap` | The pool is full and the family already runs its share of turns | A family with no turn in flight, a tier with `family_cap: false` (`protect` tiers by default) |
 | `decode_cap` | No decode worker has a free slot, or the turn's prompt would make a turn right behind it miss the tightest first-token target of the tiers above it that have a goal | Turns of tiers with a goal |
 
 `decode_cap` holds a turn, not a waiting session. It is not in the hold log, `holds_total` or `held_sessions`. The stats line counts it under `decode_cap_holds`, and at debug level the frontend log says `decode cap holding` and `decode cap released`.
@@ -114,7 +114,7 @@ The `prefill` part of it asks about the turn behind, not about the turn's own fi
 
 The same refresh shows two of the loads the rules above compare with a limit: `prefill_use_ratio` with `prefill_use_limit_ratio` (`prefill_rho`), and `decode_limit_turns` (`decode_cap`).
 
-A turn whose family has a seat is held less. The HOT rule for seated turns never holds a turn of a tier with a goal, and one of a tier without a goal waits at most 120 s for it. A second turn of a family at the same time, such as a sub-agent's, also has to pass `family_cap`. That can hold it while HOT is short, with a goal or without, unless the tier is `protect`.
+A turn whose family has a seat is held less. The HOT rule for seated turns never holds a turn of a tier with a goal, and one of a tier without a goal waits at most 120 s for it. A second turn of a family at the same time, such as a sub-agent's, also has to pass `family_cap`. That can hold it while HOT is short, with a goal or without, unless the tier has no family cap. `advanced.tiers.<tier>.family_cap` sets that; by default a `protect` tier has none and every other tier has one. Without it a family's further turns go at once on a full decode pool, and a sub-agent that joins its seat needs TOTAL room only. The live cap still limits the tier's new seats, and it counts the turns such families run at once.
 
 A waiter of a tier without a goal that fits in KV is seated just before its wait limit, whatever the order says (`fit_at_limit`).
 

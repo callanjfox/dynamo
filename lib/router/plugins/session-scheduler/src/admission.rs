@@ -446,13 +446,6 @@ impl SeatInputs<'_> {
             .sum()
     }
 
-    /// Whether a family turn or rider of `tier` skips the HOT part of the family in-flight cap
-    /// and the rider's tier HOT room: a `protect` tier's do, since its protect cap
-    /// sizes it on HOT.
-    fn family_skips_hot(&self, tier: &str) -> bool {
-        self.config.is_protect(tier)
-    }
-
     fn kv_check(&self, s: &Session) -> Result<(), HoldReason> {
         let (yield_scale, (hot_yielded, total_yielded)) = self.yield_terms(&s.class);
         let hot_cap = (self.class_hot_cap(s) as f64 * yield_scale) as u64;
@@ -539,10 +532,11 @@ impl SeatInputs<'_> {
             .saturating_sub(hot_booked.saturating_sub(hot_yielded))
             .saturating_sub(self.reserve_from(s).0)
             .saturating_sub(self.need_kept(s));
-        let hot_need = if self.family_skips_hot(&s.tier) {
-            0
-        } else {
+        // A tier without the family cap needs only TOTAL room for a member.
+        let hot_need = if self.config.family_capped(&s.tier) {
             s.turn_tokens()
+        } else {
+            0
         };
         if need <= total_room && hot_need <= hot_room {
             Ok(())
@@ -560,23 +554,22 @@ impl SeatInputs<'_> {
     /// goes only within the family's share. Decode: the family's turns in flight plus this one
     /// within the live decode cap (the batch the tightest promised ITL allows on the decode
     /// workers) over the families with a turn in flight, every
-    /// tier (at least 1); skipped for a tier exempt from the live cap or under its floor, as
-    /// the live cap is. HOT: the family's HOT KV in flight plus this turn's within its tier's
-    /// HOT cap over the tier's families with a turn in flight. A family with nothing in flight
-    /// always passes, so the cap never stalls a family; a held turn waits on its own lane only.
+    /// tier (at least 1); skipped for a tier under its floor, as the live cap is. HOT: the
+    /// family's HOT KV in flight plus this turn's within its tier's HOT cap over the tier's
+    /// families with a turn in flight. A family with nothing in flight always passes, so the cap
+    /// never stalls a family; a held turn waits on its own lane only.
     /// A family over its share waits only while the resource is
     /// short: the pool's turns in flight (the reported decode batch, else the table's count)
     /// at the live decode cap, or its tier's HOT room (as for a rider) under this turn's need.
+    /// Neither part holds a tier without the cap ([`SessionSchedulerConfig::family_capped`]).
     pub fn family_check(&self, s: &Session) -> Result<(), HoldReason> {
         let fam = self.table.family_load(&self.table.root_of(s).id);
-        if fam.in_flight == 0 {
+        if fam.in_flight == 0 || !self.config.family_capped(&s.tier) {
             return Ok(());
         }
         let cb = &self.config.admission.checks.compute_budget;
         let (turns_share, pool_short) = match (self.forecast, self.tightest_itl_s()) {
-            (Some(forecast), Some(itl_s))
-                if !self.under_floor(&s.tier) && !self.config.cap_exempt(&s.tier) =>
-            {
+            (Some(forecast), Some(itl_s)) if !self.under_floor(&s.tier) => {
                 let limit_s = cb.decode_headroom * itl_s;
                 let workers = u64::from(self.pool.decode_workers.max(1));
                 let batch =
@@ -602,20 +595,14 @@ impl SeatInputs<'_> {
             _ => (f64::INFINITY, false),
         };
         let need = s.turn_tokens().saturating_sub(self.table.hot_of(s));
-        let (hot_share, hot_short) = if !self.family_skips_hot(&s.tier) {
-            let (yield_scale, (hot_yielded, _)) = self.yield_terms(&s.class);
-            let tier_cap = ((self.class_hot_cap(s) as f64 * yield_scale) as u64)
-                .saturating_sub(self.need_kept(s));
-            let room = tier_cap
-                .saturating_sub(self.table.booked().0.saturating_sub(hot_yielded))
-                .saturating_sub(self.reserve_from(s).0);
-            (
-                tier_cap / self.table.tier_load(&s.tier).active_families.max(1),
-                need > room,
-            )
-        } else {
-            (u64::MAX, false)
-        };
+        let (yield_scale, (hot_yielded, _)) = self.yield_terms(&s.class);
+        let tier_cap =
+            ((self.class_hot_cap(s) as f64 * yield_scale) as u64).saturating_sub(self.need_kept(s));
+        let room = tier_cap
+            .saturating_sub(self.table.booked().0.saturating_sub(hot_yielded))
+            .saturating_sub(self.reserve_from(s).0);
+        let hot_share = tier_cap / self.table.tier_load(&s.tier).active_families.max(1);
+        let hot_short = need > room;
         let over_turns = (fam.in_flight + 1) as f64 > turns_share && pool_short;
         let over_hot = fam.hot.saturating_add(need) > hot_share && hot_short;
         if over_turns || over_hot {
@@ -2271,6 +2258,15 @@ mod tests {
             "silver rider still needs HOT room"
         );
         assert!(held(&c, &table, "s:a2"), "silver family keeps the HOT part");
+        // Without its family cap a cycling tier's family turn and rider skip HOT too. Its new
+        // seat does not.
+        let mut c = c;
+        let silver = c.admission.tenant_tiers.get_mut("silver").unwrap();
+        silver.family_cap = Some(false);
+        assert!(!held(&c, &table, "s:a2"));
+        let i = inputs(&c, &table, big, None);
+        assert!(i.rider_fit(&srider, 0).is_ok());
+        assert!(held(&c, &table, "s2"));
     }
 
     /// The family in-flight cap, decode part: the family's turns in flight plus this one within
@@ -2320,8 +2316,18 @@ mod tests {
             "{:?}",
             i.family_check(table.get("p:a1").unwrap())
         );
-        // Gold is exempt from the live cap, so from its decode share too.
+        // Gold is a protect tier: no family cap.
         assert!(i.family_check(table.get("g:a1").unwrap()).is_ok());
+        // Written per tier, it wins over the preset, both ways.
+        let written = |tier: &str, on: bool| {
+            let mut c = kv_only();
+            let t = c.admission.tenant_tiers.get_mut(tier).unwrap();
+            t.family_cap = Some(on);
+            let i = inputs(&c, &table, big, Some(&forecast));
+            ["p:a1", "g:a1"].map(|id| i.family_check(table.get(id).unwrap()).is_ok())
+        };
+        assert_eq!(written("silver", false), [true, true]);
+        assert_eq!(written("gold", true), [false, false]);
         // Held only while the pool is at the cap: with the pool reporting a decode batch with
         // room, it goes.
         let mut room = big;

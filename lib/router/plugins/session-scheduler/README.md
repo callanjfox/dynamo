@@ -78,6 +78,7 @@ turns. Its 180 s is how long a new gold family is held before a 429.
 | `rate_thresholds` | 0.95 for a class with an `on_time` goal, else 0.85 | prefill busy share over which a new session of the class waits |
 | `tiers.<tier>.kv_reserve`, `floor_seats` | `protect` 0.3 and 2, `cycle` 0 and 1, `share` 0 and 0 | KV share and seats kept for the tier |
 | `tiers.<tier>.gate_share` | 0.25 for a tier without an `on_time` goal beside one with a goal, else 1 | share of the HOT budget the tier may book |
+| `tiers.<tier>.family_cap` | `false` for a `protect` tier, else `true` | whether a family's further turns wait while the pool is full and it already runs its share |
 | `batch_yield` | the class of the tiers without a goal gives way to the classes with one | which class gives way. Required when the tiers without a goal use more than one class |
 | `rotation_admission_tiers` | the `cycle` tiers | tiers that refuse new families early; a `share` tier may be listed |
 
@@ -115,7 +116,7 @@ Known limits:
 - A turn that was sent to a prefill worker is not overtaken. Long prompts of a tier without a goal
   can so delay the tiers above.
 - When the pool is full, a family with many sub-agents runs only its share of turns at once. The
-  turns held for this (`family_cap`) come in bursts and can be late.
+  turns held for this (`family_cap`) come in bursts and can be late. A `protect` tier's are not held.
 - A new family that is refused early keeps no place. Its retry is judged against the line as it is
   then, so a family that arrives later can be let in first.
 

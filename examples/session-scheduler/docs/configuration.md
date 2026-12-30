@@ -164,6 +164,7 @@ The three values of `when_full`:
 | `tiers.<tier>.kv_reserve` | float | `protect` 0.3, else 0 | KV share kept for the tier while it is short of room. The sum over tiers is at most 1. |
 | `tiers.<tier>.floor_seats` | integer | `protect` 2, `cycle` 1, `share` 0 | Seats kept for the tier. Other tiers leave KV room for them, and they skip most compute checks. |
 | `tiers.<tier>.gate_share` | float in (0, 1] | 0.25 for a tier without an `on_time` goal beside one with a goal, else 1 | Share of the HOT budget the tier may book. |
+| `tiers.<tier>.family_cap` | bool | `false` for a `protect` tier, else `true` | Whether a family's further turns, such as its subagents', wait while the pool is full and the family already runs its share of turns. |
 | `batch_yield` | object | see below | Which class gives way to which. |
 | `rotation_admission_tiers` | list of tiers | the `cycle` tiers | Tiers that refuse new families early. A `share` tier may be listed; a `protect` tier is refused. |
 
@@ -266,6 +267,7 @@ Turns would miss their TTFT or ITL if everyone had a seat. Lower tiers give way 
 | `advanced.rate_thresholds.<class>` | Lower: fewer new sessions while prefill is busy, better TTFT for those already seated, less throughput. |
 | `advanced.decode_headroom` | Lower: a stricter decode check, fewer seats, lower ITL. |
 | `advanced.tiers.<tier>.gate_share` | The share of HOT a tier may book. Lower it for best-effort work that crowds decode. |
+| `advanced.tiers.<tier>.family_cap` | `false` sends a family's further turns at once. Its subagents are on time more often, and families with many of them take more of decode from the others. |
 | `advanced.tiers.<tier>.floor_seats` | Seats kept for a tier. Raise it to give a lower tier more certain service. |
 | `advanced.batch_yield` | Which class gives way to which. The default is right when only one class has no goal. |
 

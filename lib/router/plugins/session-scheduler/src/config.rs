@@ -136,6 +136,9 @@ pub struct TierConfig {
     /// The share of the HOT budget the tier's sessions may book in all.
     /// Default 1.
     pub gate_share: f64,
+    /// Whether the family cap holds the tier's turns. `None`: unless the tier is `protect`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub family_cap: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -697,12 +700,21 @@ impl SessionSchedulerConfig {
             .unwrap_or(0)
     }
 
-    /// Whether `tier` is exempt from the caps that hold a lower tier (the live cap, the family
-    /// cap's share of decode turns and the prefill rate rule): a `protect` tier is, since its own
-    /// seat cap bounds it. An exempt tier is never held for its place behind a lower, non-exempt
+    /// Whether `tier` is exempt from the caps that hold a lower tier: the live cap and the prefill
+    /// rate rule (for the family cap see [`Self::family_capped`]). A `protect` tier is, since its
+    /// own seat cap bounds it. An exempt tier is never held for its place behind a lower, non-exempt
     /// tier's waiter ([`crate::fairness::earlier`]).
     pub fn cap_exempt(&self, tier: &str) -> bool {
         self.is_protect(tier)
+    }
+
+    /// Whether a turn of `tier` may be held because its family already runs its share of turns or
+    /// of GPU KV ([`crate::admission::SeatInputs::family_check`]). Written per tier; else true for
+    /// every tier but a `protect` one, which its own seat cap sizes.
+    pub fn family_capped(&self, tier: &str) -> bool {
+        self.tier(tier)
+            .and_then(|t| t.family_cap)
+            .unwrap_or_else(|| !self.is_protect(tier))
     }
 
     pub fn tier(&self, tier: &str) -> Option<&TierConfig> {
