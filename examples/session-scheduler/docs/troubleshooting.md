@@ -107,6 +107,7 @@ Here `bronze` stands for the tier without a goal. It is best effort: it fills th
 | `batch_yield.level` near 1 in `scheduler.seats.jsonl` | A tier with a goal needs the room. `kv` and `guard` beside it say whether its waiters need KV or its turns run late | Expected. To give bronze a better chance of a few seats, set `advanced.tiers.bronze.floor_seats`. |
 | Bronze waits on `prefill_rho` | Prefill use is over the threshold of its class | Raise `advanced.rate_thresholds.best_effort` |
 | `decode_cap_holds` rises in the stats line | No decode worker has a slot for bronze's turns | Expected while decode is full |
+| New bronze users get a 429 `no_capacity` at once | Bronze is on `cycle`, and its line is too long to keep `max_wait_s`. A user refused this way has no place in line | Expected when bronze is over-full. Set a longer `max_wait_s`, or `when_full: share` to let everyone wait instead. |
 | Bronze refused at the wait limit | Bronze's `max_wait_s` passed | Raise it. A waiter that fits when its limit comes is seated instead of refused |
 | Every bronze request has the wrong class | The gateway sends the wrong class with the tier | Fix the gateway's mapping |
 

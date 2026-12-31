@@ -52,8 +52,8 @@ Each tier also says what happens when more families want a seat than fit (`when_
 | `when_full` | Behavior | Example tier |
 | --- | --- | --- |
 | `protect` | Seated sessions keep their seats. The tier caps its own seats at what KV and compute can serve on time, so new sessions wait rather than slow the seated ones. | gold |
-| `cycle` | Families take turns. At a stopping point a seated family gives its seat to one that waits, and joins the line again with its next turn. The scheduler paces this so that each family gets a turn within the tier's wait limit, and refuses new families early when they would not. | silver |
-| `share` | Seats spread across waiting families. Seats go to higher tiers first when those need them. | bronze |
+| `cycle` | Families take turns. At a stopping point a seated family gives its seat to one that waits, and joins the line again with its next turn. The scheduler paces this so that each family gets a turn within the tier's wait limit, and refuses new families early when they would not. | silver, bronze |
+| `share` | Seats spread across waiting families. Seats go to higher tiers first when those need them. | none; an option for best effort |
 
 ## Taking turns
 
@@ -186,11 +186,13 @@ There is one run in each cell, with the same users. The policy classes ran at th
 
 ### Tiers that take turns
 
-This version has three changes for `cycle` tiers, in the example `silver`. [Live runs on GPUs](#live-runs-on-gpus) says whether they have run live.
+This version changes how seats and turns are given out while decode is full. [Live runs on GPUs](#live-runs-on-gpus) says which of these changes have run live.
 
 - **A family's subagents run at once.** Before, they waited while decode was full and the family already ran its share. That wait was often close to the whole first-token target. It is a setting, `advanced.tiers.<tier>.family_cap`, and the example policies turn it off for `silver`.
 - **Seats are not emptied for a line that no seat can help at the moment.** While decode or prefill is full, taking a seat from an idle family frees nothing right away. The scheduler used to take many seats then, and families lost theirs with nobody seated instead. Now one seat goes every 5 seconds until the line moves.
-- **A family about to pass its limit may use decode's reserve.** The scheduler normally keeps 10% of the output-speed target free. A family that has waited 90% of `max_wait_s` is seated into that reserve, as long as every running turn is still forecast to meet the target.
+- **A family about to pass its limit may use decode's reserve.** The scheduler normally keeps 10% of the output-speed target free. A family that has waited 90% of `max_wait_s` is seated into that reserve, as long as every running turn is still forecast to meet the target. A new family of the highest tier may use it at once.
+- **Higher tiers go first on decode.** While decode holds the first waiting family of a tier, further turns of families in lower tiers wait, at most 10 seconds from their arrival, or 120 in a tier without a goal. A family with nothing running is never held for this. The hold is `higher_tier` in the logs and metrics. "Higher" follows `tier_order`.
+- **`bronze` takes turns too.** The example policies set it to `cycle`. Those let in keep moving, and new `bronze` users are told early when the hour can't be kept. Before, it was on `share`.
 
 Simulated, two prefill and two decode workers, `bronze` on `share`, minutes 15 to 75, this version against the one before:
 

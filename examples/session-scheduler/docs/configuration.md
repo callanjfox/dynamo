@@ -42,7 +42,7 @@ request_classifier:
     tiers:
       gold:   {on_time: 0.9, when_full: protect, max_wait_s: 180}
       silver: {on_time: 0.7, when_full: cycle, max_wait_s: 180, cycle_stops: 8, min_seat_s: 120}
-      bronze: {class: best_effort, when_full: share, max_wait_s: 3600}
+      bronze: {class: best_effort, when_full: cycle, max_wait_s: 3600}
     engine_and_cache:
       budget_tokens: 65536
       long_prefill_tokens: 8192

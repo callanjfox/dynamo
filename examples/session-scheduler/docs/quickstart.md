@@ -52,7 +52,7 @@ request_classifier:
     tiers:
       gold:   {on_time: 0.9, when_full: protect, max_wait_s: 180}
       silver: {on_time: 0.7, when_full: cycle, max_wait_s: 180}
-      bronze: {class: best_effort, when_full: share, max_wait_s: 3600}
+      bronze: {class: best_effort, when_full: cycle, max_wait_s: 3600}
     engine_and_cache:
       budget_tokens: 8192          # prefill --max-num-batched-tokens
       long_prefill_tokens: 1024    # prefill --long-prefill-token-threshold
@@ -70,7 +70,7 @@ worker_selection:
     parameters: {}
 ```
 
-Each line under `tiers` is a promise: gold keeps its seats when the pool is full, silver families take turns with a goal of at most 3 minutes between them, and bronze fills what is left. Gold does not take turns, so its 180 seconds are how long a new gold session is held before a 429. The tier names are yours to choose.
+Each line under `tiers` is a promise: gold keeps its seats when the pool is full, silver families take turns with a goal of at most 3 minutes between them, and bronze fills what is left, also in turns. Gold does not take turns, so its 180 seconds are how long a new gold session is held before a 429. The tier names are yours to choose.
 
 ## Start mock workers
 
@@ -226,7 +226,7 @@ jq -c '{t, gold: .tiers.gold.seated, silver: .tiers.silver.seated, bronze: .tier
 
 A verdict of `admit` is a session that got its seat. The other verdicts are hold reasons, for example `behind_earlier` for a session that waits for the one ahead of it. [Decision logs](monitoring.md#decision-logs) explains each one.
 
-Seats rotate only when a tier is short of seats and a seated session reaches a stopping point. A 429 at the wait limit comes only after a turn has waited its tier's `max_wait_s`. A new silver session can get a 429 `no_capacity` sooner, when its wait would be too long. To see these, fill the pool for longer: lower `--num-gpu-blocks-override`, give sessions more turns, and send an `x-dynamo-hint-next-request-ms` of 30000 or more so turns end at stopping points.
+Seats rotate only when a tier is short of seats and a seated session reaches a stopping point. A 429 at the wait limit comes only after a turn has waited its tier's `max_wait_s`. A new silver or bronze session can get a 429 `no_capacity` sooner, when its wait would be too long. To see these, fill the pool for longer: lower `--num-gpu-blocks-override`, give sessions more turns, and send an `x-dynamo-hint-next-request-ms` of 30000 or more so turns end at stopping points.
 
 ## Next steps
 
