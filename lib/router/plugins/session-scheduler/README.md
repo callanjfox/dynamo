@@ -118,8 +118,8 @@ Known limits:
   can so delay the tiers above.
 - When the pool is full, a family with many sub-agents runs only its share of turns at once. The
   turns held for this (`family_cap`) come in bursts and can be late. A `protect` tier's are not held.
-- A new family that is refused early keeps no place. Its retry is judged against the line as it is
-  then, so a family that arrives later can be let in first.
+- Families refused early are let in in the order they were first refused, right to about one retry
+  pause. When a tier is oversold, everyone then waits, instead of some getting in at once and some never.
 
 ### A family that gives up
 

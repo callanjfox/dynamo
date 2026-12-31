@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::arrive::new_session;
-use super::{Offer, State};
+use super::{MAX_SESSIONS, Offer, State};
 use crate::decision_log::RotationRefuseLine;
 use crate::fairness;
 use crate::rotation::{self as rot, RotationExport, RotationRefusal, TierRotation};
@@ -83,7 +83,8 @@ impl State {
     }
 
     /// `rotation_admission`: admit `offer` into its tier's rotation, or refuse it at
-    /// once (429 `no_capacity`, no place kept). Only a new family is judged, and one let in before
+    /// once (429 `no_capacity`). A refused family keeps its place at the door ([`crate::door`]):
+    /// the families refused before it that still try count as in line. Only a new family is judged, and one let in before
     /// that left by itself or lost its place; the scheduler never refuses a family it took the seat
     /// of while that family keeps its place. The projection is the latest sweep's
     /// rotation plus the families admitted since, plus this one. Logged and counted.
@@ -112,7 +113,12 @@ impl State {
             .get(&tier)
             .and_then(|m| m.rate(rot::min_backlog_s(limit)));
         let extra = self.rotation_admitted.get(&tier).copied().unwrap_or(0.0);
-        let (in_time, wait) = r.admits(rate, extra, share);
+        let keep = Duration::from_secs_f64(limit);
+        let family = lapsed_root.as_deref().or(offer.parent.as_deref());
+        let family = family.unwrap_or(&offer.session).to_owned();
+        let door = self.door.get(&tier);
+        let ahead_at_door = door.map_or(0, |d| d.ahead(&family, offer.ingress, keep));
+        let (in_time, wait) = r.admits(rate, extra + ahead_at_door as f64, share);
         // No new family while a returning one has waited this share of the bound.
         let waiting = self.returners_waiting(offer.ingress);
         let returning_waited_s = waiting.get(&tier).copied().unwrap_or(0.0);
@@ -121,6 +127,11 @@ impl State {
         let now = offer.ingress;
         let seat_free = !admit && self.free_seat(offer, lapsed_root.as_deref());
         if admit || seat_free {
+            if let Some(door) = self.door.get_mut(&tier) {
+                door.leave(&family);
+            }
+            // Those ahead at the door are not in the line it joins, so its wait is judged without them.
+            let (_, wait) = r.admits(rate, extra, share);
             *self.rotation_admitted.entry(tier.clone()).or_default() += 1.0;
             if !by_right && !seat_free && rate.is_some() && wait.is_finite() && wait > 0.0 {
                 let family = lapsed_root.clone().unwrap_or_else(|| offer.session.clone());
@@ -161,6 +172,7 @@ impl State {
             correction: r.correction,
             limit_s: limit,
             admit_share: share,
+            ahead_at_door,
             returning_waited_s,
             rules: [(!in_time, rot::FORECAST), (held, rot::RETURNING_WAIT)]
                 .into_iter()
@@ -177,6 +189,8 @@ impl State {
         if let Some(x) = &self.rotation_export {
             x.refused.with_label_values(&[tier.as_str(), kind]).inc();
         }
+        let door = self.door.entry(tier).or_default();
+        door.refused(&family, now, keep, MAX_SESSIONS);
         self.count_early_refusal(offer, lapsed_root.as_deref(), now);
         self.log.refuse_rotation(RotationRefuseLine {
             t: self.secs(now),
@@ -305,6 +319,11 @@ impl State {
             self.project_rotation(tier, t.max_cycle_wait_s, idle, now);
         }
         self.rotation_admitted.clear();
+        for (tier, door) in &mut self.door {
+            if let Some(limit) = ra.bound(tier) {
+                door.drop_gone(now, Duration::from_secs_f64(limit));
+            }
+        }
     }
 
     /// Tell each gated tier's turnover meter whether the tier is backlogged: a family has waited

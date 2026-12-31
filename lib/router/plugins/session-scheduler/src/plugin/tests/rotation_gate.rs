@@ -70,7 +70,7 @@ async fn rotation_gate_refuses_new_families_when_nothing_turns_over() {
         assert!(e.to_string().contains("no_capacity"), "{e}");
         assert!(
             s.inner().state.lock().table.get("c").is_none(),
-            "no place kept"
+            "not in the line"
         );
         // Members are never judged: a waiter's retry, the seated family's next turn and
         // its subagent.
@@ -105,6 +105,8 @@ async fn rotation_gate_refuses_new_families_when_nothing_turns_over() {
         assert!(lines[0]["projected_wait_s"].is_null());
         assert_eq!(lines[0]["rules"], serde_json::json!(["forecast"]));
         assert_eq!(lines[1]["parent"], "x");
+        assert_eq!(lines[0]["ahead_at_door"], 0);
+        assert_eq!(lines[1]["ahead_at_door"], 1, "c");
         let seats = std::fs::read_to_string(dir.join("scheduler.seats.jsonl")).unwrap();
         let last: serde_json::Value = serde_json::from_str(seats.lines().last().unwrap()).unwrap();
         assert_eq!(last["rotation"]["silver"]["closed"], true);
@@ -113,7 +115,7 @@ async fn rotation_gate_refuses_new_families_when_nothing_turns_over() {
 }
 
 /// A family refused early is an offered turn and an offered family; its retries are the same
-/// turn, clocked from the first refusal, though the scheduler keeps no place for it.
+/// turn, clocked from the first refusal, though the table never saw it.
 #[tokio::test(start_paused = true)]
 async fn an_early_refusal_counts_as_one_offered_turn_from_its_first_refusal() {
     let mut s = scheduler(rotation_config(600.0), 1_000);
@@ -213,6 +215,64 @@ async fn rotation_gate_counts_families_admitted_since_the_sweep() {
         .rate_per_s
         .unwrap();
     assert!(after > before * 1.04, "{before} -> {after}");
+}
+
+/// When there is room for one more family, the one refused first gets in, not whoever tries first.
+/// One whose client has not tried for over a minute holds nobody up, and keeps its place.
+#[tokio::test(start_paused = true)]
+async fn a_family_refused_first_is_let_in_first_while_it_tries() {
+    for first_is_away in [false, true] {
+        let mut s = scheduler(rotation_config(600.0), 1_000);
+        let gate = s.dispatch_gate().unwrap();
+        let a = ctx("a", "silver", false);
+        offer(&mut s, "a1", &a, 600);
+        gate.dispatched(&head("a1", &a), None);
+        offer(&mut s, "b1", &ctx("b", "silver", false), 600);
+        // Seats given up in half an hour, for a seat and a line of one.
+        let rate = |s: &SessionScheduler, seats: f64| {
+            let mut state = s.inner().state.lock();
+            state.set_rotation_rate_for_test("silver", seats, Instant::now());
+        };
+        let f = ctx("f", "silver", false);
+        // The first of f's family to try is its sub-agent.
+        let f_sub = sub("f:s1", "f", "silver");
+        let g = ctx("g", "silver", false);
+        rate(&s, 1.0);
+        assert!(try_offer(&mut s, "f:s1-1", &f_sub, 600).is_err());
+        pass(&s, 1).await;
+        let refused = try_offer(&mut s, "g1", &g, 600).unwrap_err().to_string();
+        assert!(refused.contains("1 refused before it"), "{refused}");
+        pass(&s, 40).await;
+        if !first_is_away {
+            assert!(try_offer(&mut s, "f1", &f, 600).is_err());
+        }
+        pass(&s, 21).await;
+        // One more waits 400 s, a second one 600 s: over .8 of the limit.
+        rate(&s, 9.0);
+        let g_in = try_offer(&mut s, "g2", &g, 600).is_ok();
+        assert_eq!(g_in, first_is_away);
+        let f_in = try_offer(&mut s, "f2", &f, 600).is_ok();
+        assert_eq!(f_in, !first_is_away);
+        if first_is_away {
+            // g has taken the room. The next one is f's, before a new family's.
+            rate(&s, 13.0);
+            assert!(try_offer(&mut s, "h1", &ctx("h", "silver", false), 600).is_err());
+            assert!(try_offer(&mut s, "f3", &f, 600).is_ok());
+        }
+    }
+}
+
+/// A place at the door ends one wait limit after the family's latest try.
+#[tokio::test(start_paused = true)]
+async fn a_place_at_the_door_ends_when_nobody_retries() {
+    let (mut s, _, _) = away_with_the_door_shut(None).await;
+    let places = |s: &SessionScheduler| s.inner().state.lock().door_places_for_test("silver");
+    assert!(try_offer(&mut s, "n1", &ctx("n", "silver", false), 50_000).is_err());
+    assert_eq!(places(&s), 1);
+    pass(&s, 600).await;
+    assert_eq!(places(&s), 1);
+    pass(&s, 1).await;
+    assert_eq!(places(&s), 0);
 }
 
 /// An idle member keeps its membership for its lease (fixed 900 s here): counted

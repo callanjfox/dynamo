@@ -96,7 +96,7 @@ impl State {
         }
     }
 
-    /// Report a turn refused before it reached the table, which keeps no place: one offered turn
+    /// Report a turn refused before it reached the table: one offered turn
     /// however often it is retried, clocked from the first refusal. `lapsed_root`: its family's
     /// root, let in before.
     pub(super) fn count_early_refusal(

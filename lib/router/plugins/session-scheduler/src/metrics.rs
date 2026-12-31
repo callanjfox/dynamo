@@ -351,7 +351,7 @@ pub struct Unfinished {
     pub sessionless: bool,
 }
 
-/// A turn refused at the door, whose session keeps no place.
+/// A turn refused at the door.
 #[derive(Clone, Debug)]
 struct EarlyRefusal {
     /// The first refusal: when its offered clock started.
@@ -596,7 +596,7 @@ impl Metrics {
         recorded
     }
 
-    /// A turn of `session` was refused at `at` with no place kept. Returns when it was first
+    /// A turn of `session` was refused at the door at `at`. Returns when it was first
     /// offered: at the turn's first such refusal. A retry names the same turn id, or none. `unit`:
     /// its family.
     pub fn refused_early(

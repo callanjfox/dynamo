@@ -43,6 +43,7 @@ use crate::config::{Preset, SessionSchedulerConfig};
 use crate::decision_log::DecisionLog;
 use crate::decode::DecodeCounts;
 use crate::decode_ledger::DecodeLedger;
+use crate::door::DoorLine;
 use crate::forecast::Forecast;
 use crate::inputs::{Hints, PoolView};
 use crate::metrics::{KvDrift, LogSink, Metrics, MetricsSink};
@@ -438,6 +439,8 @@ pub struct State {
     /// their lease ends. Checked at each sweep ([`Self::step_rotation`]).
     idle_ended_members: BTreeSet<String>,
     rotation_admitted: BTreeMap<String, f64>,
+    /// Per gated tier, the families its door refused, first refused first.
+    door: BTreeMap<String, DoorLine>,
     /// New families in line whose wait was forecast, by root id, with their tier.
     expected: BTreeMap<String, (String, Expected)>,
     /// Per gated tier, how wrong the recent forecasts were.
@@ -541,6 +544,7 @@ impl State {
             rotation: BTreeMap::new(),
             idle_ended_members: BTreeSet::new(),
             rotation_admitted: BTreeMap::new(),
+            door: BTreeMap::new(),
             expected: BTreeMap::new(),
             wait_errors: BTreeMap::new(),
             return_gaps: BTreeMap::new(),

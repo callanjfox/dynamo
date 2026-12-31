@@ -202,6 +202,8 @@ pub struct RotationRefusal {
     pub correction: f64,
     pub limit_s: f64,
     pub admit_share: f64,
+    /// Families refused before it that still try: counted in the projected wait, not in `n`.
+    pub ahead_at_door: u64,
     /// The longest a returning family of the tier has waited, seconds.
     pub returning_waited_s: f64,
     /// Which rules refused it: [`FORECAST`], [`RETURNING_WAIT`], or both.
@@ -219,7 +221,7 @@ impl RotationRefusal {
         if !self.rules.contains(&FORECAST) {
             return format!(
                 "{NO_CAPACITY}: tier {} rotation is full (a returning family has waited {:.0} s of \
-                 {:.0} s); no place is kept, retry later or elsewhere",
+                 {:.0} s); its place is kept while it retries",
                 self.tier, self.returning_waited_s, self.limit_s,
             );
         }
@@ -229,12 +231,13 @@ impl RotationRefusal {
             .map_or_else(|| "unbounded".to_owned(), |w| format!("{w:.0} s"));
         format!(
             "{}: tier {} rotation is full (projected cycle-back wait {wait} over {:.0} s, {:.1} \
-             families on {} seats); no place is kept, retry later or elsewhere",
+             families on {} seats, {} refused before it); its place is kept while it retries",
             NO_CAPACITY,
             self.tier,
             self.admit_share * self.limit_s,
             self.n,
             self.seats,
+            self.ahead_at_door,
         )
     }
 }

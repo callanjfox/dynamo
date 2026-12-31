@@ -76,7 +76,7 @@ pub struct Admission {
 /// `(N + 1 - S) / R` with N the families in the rotation (idle members weighted by their
 /// expected return), S the tier's family seats and R its seat turnover while backlogged, stays
 /// at or under `admit_below` x the tier's `max_cycle_wait_s`; otherwise it gets an immediate
-/// 429 `no_capacity` that keeps no place.
+/// 429 `no_capacity`, and keeps its place among the refused ([`crate::door`]).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RotationAdmission {
     /// The gated tiers and their bound. None: no tier is gated, metered or leased.

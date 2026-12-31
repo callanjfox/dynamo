@@ -62,6 +62,7 @@ pub mod decision_log;
 pub mod decode;
 pub mod decode_ledger;
 pub mod decode_limit;
+pub mod door;
 pub mod fairness;
 pub mod forecast;
 pub mod inputs;

@@ -55,6 +55,11 @@ impl State {
         self.rotation_meters.clear();
     }
 
+    /// How many refused families keep a place at `tier`'s door (tests).
+    pub fn door_places_for_test(&self, tier: &str) -> usize {
+        self.door.get(tier).map_or(0, crate::door::DoorLine::len)
+    }
+
     pub fn rotation_for_test(&self, tier: &str) -> Option<&TierRotation> {
         self.rotation.get(tier)
     }
