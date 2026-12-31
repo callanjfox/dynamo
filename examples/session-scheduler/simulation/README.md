@@ -230,9 +230,8 @@ Run the eight on the commit before your change and on your own, and compare the 
 | `more-agents-than-cache`, `small-and-large-agents` | They have no tiers and no goals. Compare turns finished an hour, and the slowdown at p90, with `experience.py agents` |
 
 **`rush-2-s59` passes the `silver` wait limit by a lot, and that is not a broken set-up.** 1,200 users come
-in the first 2 minutes. We have not run it again since the change to how best-effort work starts. On the
-version before that, the longest wait in line was 555 s, 3.09 times the limit of 180 s, and
-1,330 `silver` seats were given later than 1.1 times the limit. Both goals were met. This is
+in the first 2 minutes. The longest wait in line was 482 s, 2.7 times the limit of 180 s, and
+1,008 `silver` seats were given later than 1.1 times the limit. Both goals were met. This is
 [the known fault with a rush of new users](../docs/how-it-works.md#a-rush-of-new-users).
 
 When you compare:
@@ -262,28 +261,27 @@ What the expected results show:
 
   | New silver users, minutes 15 to 75 | `b-s53` | `b-s59` |
   |---|---|---|
-  | Came | 749 | 720 |
-  | Got a 429 before their first seat | 722 (96 %) | 700 (97 %) |
-  | Never got a seat | 29 | 23 |
-  | From the first try to a seat, median of those who got one | 512 s | 755 s |
-  | The same, slowest tenth | Over 1,904 s | Over 2,909 s |
+  | Came | 761 | 722 |
+  | Got a 429 before their first seat | 722 (95 %) | 699 (97 %) |
+  | Never got a seat | 17 | 42 |
+  | From the first try to a seat, median of those who got one | 352 s | 704 s |
+  | The same, slowest tenth | Over 1,771 s | Over 2,639 s |
 
   The wait limit of 180 s starts when a user is accepted into the line, not at the first try. The offered
-  share stays high (0.923 and 0.941) because a user who waits sends no other turns. Silver users owed another
-  9,582 and 15,589 turns, beside the 65,849 and 71,367 that they sent.
-- **The wait limit is missed in case B at 180 s.** The longest wait of a silver user was 1.2 to 1.6 times
-  the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`). At 600 s nobody was
-  seated later than 1.1 times the limit.
-- **One cell of case B got worse with the change to how best-effort work starts.** In `b-wait600-s59`,
-  silver on time went from 0.942 to 0.904, and weighted output on time fell by 2.7 %. With seed 53 that output
-  rose by 0.5 %. We cannot tell a real change from the spread between runs here.
-- **In case C, silver is not seated late.** Its longest wait was 23 s and 12 s. Bronze pays for the smaller
-  pool: 312 and 349 bronze users never got a seat, and 11 and 6 seats were given later than 1.1 times its
-  limit of an hour.
-- **With gold close to its limit, silver waits far too long:** up to 5.0 and 4.0 times the limit. Gold met
-  its goal, but in the first 20 minutes 123 and 149 gold families got a 429 at their 180 s limit. All of
-  those got a seat later. By the end, 1 and 17 new gold families had no seat: all of them had first tried
-  in the last minute.
+  share stays high (0.977 and 0.975) because a user who waits sends no other turns. Silver users owed another
+  9,393 and 14,729 turns, beside the 66,899 and 73,072 that they sent.
+- **The wait limit is missed in case B at 180 s.** The longest wait of a silver user was 1.2 to 1.5 times
+  the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`), and 22 to 47 silver seats in
+  each were given later than 1.1 times the limit. At 600 s there were none in the two cells of the file.
+- **Bronze pays in case B.** Its output in `b` was 12 % and 22 % lower than in the version before. On seeds 61 and 67, which are
+  not in the file, it was 28 % and 23 % lower.
+- **In case C, silver is not seated late.** Its longest wait was 17 s and 7 s. Bronze pays for the smaller
+  pool: 532 and 662 of about 2,250 new bronze users were told "full" with a 429, and 342 and 344 never got a
+  seat. No bronze seat was given later than its limit of an hour, counted from when the user was let in.
+- **With gold close to its limit, silver waits far too long:** up to 5.1 and 3.9 times the limit. Gold met
+  its on-time goal, but in the first 20 minutes 115 and 169 gold families got a 429 at their 180 s limit.
+  All of these users got a seat later. The longest wait of a gold user in line was 243 s and 453 s, 1.4 and
+  2.5 times its limit.
 
 ## What is missing
 
