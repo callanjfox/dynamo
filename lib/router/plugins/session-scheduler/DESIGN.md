@@ -99,7 +99,7 @@ The order is strict: a lower tier of a class gets its `floor_seats`, and what th
 | `behind_earlier` | A waiter ahead of it in the order still waits | |
 | `kv_budget` | Its next turn does not fit HOT, or its context does not fit TOTAL | |
 | `ttft` | Its forecast first token is over 1.2 x the target | A turn that misses its target even on an idle pool |
-| `decode` | The decode step with it added is over `decode_headroom` x the tightest promised ITL | |
+| `decode` | The decode step with it added is over `decode_headroom` x the tightest promised ITL | A family of a tier with a goal that has waited 90 % of its `max_wait_s`, while the step stays within the ITL itself and the engines have a free slot |
 | `livecap` | The turns it would add, at its class's measured duty, are more than decode runs on time | `protect` tiers, a tier under its floor, filler that is limited by turn |
 | `prefill_rho` | Prefill use of the last 120 s is over the class's `rate_thresholds` | `protect` tiers, a tier under its floor |
 | `protect_cap` | A `protect` tier is at its own seat cap | A tier under its floor |

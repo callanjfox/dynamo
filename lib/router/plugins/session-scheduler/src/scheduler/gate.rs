@@ -172,8 +172,9 @@ impl State {
         }
     }
 
-    /// The tiers short of seats now, with what their lines need: the front of the tier's line is held, and either a freed seat
-    /// relieves that hold or a family has waited [`BACKLOG_WAIT_S`]. Counts the tier's family
+    /// The tiers short of seats now, with what their lines need: the front of the tier's line is
+    /// held, and either a freed seat relieves that hold or a family has waited
+    /// [`BACKLOG_WAIT_S`]. Counts the tier's family
     /// seats and waiters ([`SessionTable::tier_load`]), never every session: a subagent on its
     /// parent's seat is not top-level, so a family is one unit. To make the family the
     /// fairness unit beyond that, only this count and the candidate rule in
@@ -224,7 +225,16 @@ impl State {
     /// Whether waiting session `s` may seat now.
     pub fn seat_verdict(&self, s: &Session, now: Instant) -> Result<(), HoldReason> {
         fairness::order_check(&self.config, &self.table, &self.protect_caps, now, s)?;
-        self.seat_inputs(now).seat_check(s)
+        self.seat_inputs(now)
+            .seat_check_when(s, self.is_due(s, now))
+    }
+
+    /// Whether `s`, of a tier with a goal, has waited so long that the next moment without a seat
+    /// breaks its wait limit: the share of it that the pace of rotation aims for.
+    fn is_due(&self, s: &Session, now: Instant) -> bool {
+        let waited = now.saturating_duration_since(s.order_at());
+        self.config.is_promised_tier(&s.tier)
+            && waited >= self.config.wait_limit(&s.tier).mul_f64(fairness::PACE_AIM)
     }
 
     /// The gate's answer for queue head `request_id` of session `session` (the request's

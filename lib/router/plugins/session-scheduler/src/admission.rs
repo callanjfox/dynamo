@@ -774,15 +774,20 @@ impl SeatInputs<'_> {
         (isl - cached, cached)
     }
 
-    fn compute_check(&self, s: &Session) -> Result<(), HoldReason> {
+    fn compute_check(&self, s: &Session, due: bool) -> Result<(), HoldReason> {
         let cb = &self.config.admission.checks.compute_budget;
         let Some(forecast) = self.forecast else {
             return Ok(());
         };
         if let Some(ttft) = self.config.service_level(&s.class).and_then(|l| l.ttft()) {
             let (new, cached) = Self::prefill_split(s);
-            let forecast_s =
-                forecast.queue.ttft_s(self.now_s, new, cached) + self.decode_queue_wait_s(s);
+            // Seated past the decode limit, it does not wait for a slot.
+            let slot_wait_s = if due {
+                0.0
+            } else {
+                self.decode_queue_wait_s(s)
+            };
+            let forecast_s = forecast.queue.ttft_s(self.now_s, new, cached) + slot_wait_s;
             let target_s = ttft.as_secs_f64();
             let limit_s = OWN_TTFT_MARGIN * target_s;
             // The TTFT floor: a turn whose own
@@ -812,7 +817,9 @@ impl SeatInputs<'_> {
         let full = self
             .worker_room(&s.class)
             .map_or(step_s > limit_s, |(now, cap)| now + 1 > cap);
-        if full {
+        // The step counts every turn that runs, so within the target nobody's output is late.
+        let slot_free = self.decode_slots.is_none_or(|slots| batch < slots);
+        if full && !(due && step_s <= itl_s && slot_free) {
             return Err(HoldReason::Decode { step_s, limit_s });
         }
         if !self.under_floor(&s.tier)
@@ -915,10 +922,16 @@ impl SeatInputs<'_> {
 
     /// Whether `s` may take a seat now, order aside.
     pub fn seat_check(&self, s: &Session) -> Result<(), HoldReason> {
+        self.seat_check_when(s, false)
+    }
+
+    /// [`Self::seat_check`]. `due`: `s` is about to pass its wait limit, so it may use the headroom
+    /// that the decode limit keeps under the ITL target.
+    pub fn seat_check_when(&self, s: &Session, due: bool) -> Result<(), HoldReason> {
         self.protect_cap_check(s)?;
         self.kv_check(s)?;
         self.rate_check(s)?;
-        self.compute_check(s)
+        self.compute_check(s, due)
     }
 }
 
@@ -1604,7 +1617,7 @@ mod tests {
                 if cap {
                     i.decode_cap_check(s)
                 } else {
-                    i.compute_check(s)
+                    i.compute_check(s, false)
                 }
             };
             [ask(true), ask(false)]
@@ -1663,7 +1676,7 @@ mod tests {
             let mut i = inputs(&c, &table, pool(10_000_000, 0), Some(&forecast));
             i.worker_limits = Some(&limits);
             i.duty = &duty;
-            match i.compute_check(s) {
+            match i.compute_check(s, false) {
                 Ok(()) => false,
                 Err(HoldReason::LiveCap { .. }) => true,
                 Err(e) => panic!("{e:?}"),

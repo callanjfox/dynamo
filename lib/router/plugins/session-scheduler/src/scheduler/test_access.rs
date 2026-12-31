@@ -45,6 +45,11 @@ impl State {
         &self.meter
     }
 
+    /// Set the measured share of seat time with a turn in flight of `class` (tests).
+    pub fn set_duty_for_test(&mut self, class: &str, duty: f64) {
+        self.duty.insert(class.to_owned(), duty);
+    }
+
     /// Forget every tier's seat turnover: no tier is backlogged (tests).
     pub fn rotation_meters_clear_for_test(&mut self) {
         self.rotation_meters.clear();

@@ -427,7 +427,8 @@ async fn a_late_line_that_decode_holds_does_not_empty_the_seats() {
         let id = format!("f{i}");
         seat_done(&mut r.s, r.gate.as_ref(), &id, "silver", CONTEXT).await;
     }
-    for i in 0..24 {
+    // Over the ITL target itself, so a family about to pass its limit is held too.
+    for i in 0..28 {
         let (turn, x) = (format!("f{i}-2"), ctx(&format!("f{i}"), "silver", false));
         offer(&mut r.s, &turn, &x, CONTEXT);
         assert_eq!(r.gate.check(&head(&turn, &x)), go());
@@ -450,8 +451,47 @@ async fn a_late_line_that_decode_holds_does_not_empty_the_seats() {
     assert!(gone >= LOOKS, "the line still gets seats: {gone}");
     assert!(
         gone <= LINE + LOOKS,
-        "{gone} of 56 idle families lost their seat"
+        "{gone} of 52 idle families lost their seat"
     );
+}
+
+/// Decode is at its limit: 24 turns, 36 ms a token against a target of 40. A family that is about to
+/// pass its wait limit is seated all the same, but only up to the target itself: 26 turns.
+#[tokio::test(start_paused = true)]
+async fn a_family_about_to_pass_its_limit_may_use_the_decode_headroom() {
+    let mut r = Router::new(cycle_config(24), Vec::new());
+    for i in 0..24 {
+        let (id, turn) = (format!("f{i}"), format!("f{i}-2"));
+        seat_done(&mut r.s, r.gate.as_ref(), &id, "silver", CONTEXT).await;
+        let x = ctx(&id, "silver", false);
+        offer(&mut r.s, &turn, &x, CONTEXT);
+        assert_eq!(r.gate.check(&head(&turn, &x)), go());
+        r.gate.dispatched(&head(&turn, &x), None);
+    }
+    let line: Vec<_> = (0..4)
+        .map(|i| (format!("w{i}-1"), ctx(&format!("w{i}"), "silver", false)))
+        .collect();
+    for (turn, x) in &line {
+        offer(&mut r.s, turn, x, CONTEXT);
+    }
+    let goes = |r: &Router| {
+        // Few of the seats run a turn on average, so the live cap has room.
+        let mut state = r.s.inner().state.lock();
+        state.set_duty_for_test("standard", 0.1);
+        drop(state);
+        let ask = |(turn, x): &(String, SessionContext)| {
+            let went = r.gate.check(&head(turn, x)) == go();
+            if went {
+                r.gate.dispatched(&head(turn, x), None);
+            }
+            went
+        };
+        line.iter().map(ask).collect::<Vec<_>>()
+    };
+    pass(&r.s, 535).await;
+    assert_eq!(goes(&r), [false; 4], "decode is at its limit");
+    pass(&r.s, 5).await;
+    assert_eq!(goes(&r), [true, true, false, false]);
 }
 
 /// `a` left 20 minutes ago; its last turn said it would pause 45 s. `b` paused a second ago. The
