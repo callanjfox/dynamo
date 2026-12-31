@@ -146,7 +146,7 @@ A waiter of a tier without a goal that fits in KV is seated just before its wait
 
 ### Rotation
 
-`fairness.rs`, `scheduler/seats.rs`. Every 5 s the scheduler looks whether waiters need seats, and moves as many as it takes to serve each one within 90 % of `max_wait_s`. A seat moves only at a stopping point:
+`fairness.rs`, `scheduler/seats.rs`. Every 5 s the scheduler looks whether waiters need seats, and moves as many as it takes to serve each one within 90 % of `max_wait_s`. While what runs now holds the first in line (decode, prefill, the KV of running turns), a freed seat seats nobody yet. Then, after the first look, one seat goes per look until the line takes them, however late it is. So the tier is not emptied at the pace of a late line. A seat moves only at a stopping point:
 
 | Rule | `stop_by` |
 | --- | --- |

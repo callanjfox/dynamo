@@ -415,6 +415,45 @@ async fn a_waiter_held_by_the_decode_check_gets_a_seat_rotated_out() {
     assert_eq!(paused(&r.s), ["a"], "w waited 400 s, a is idle");
 }
 
+/// Running turns hold a late line: decode is full, whatever seats are given up. As many seats go as
+/// the line needs, once, and then one per look. At the pace of the late line all of them would go,
+/// and nobody would be seated for it.
+#[tokio::test(start_paused = true)]
+async fn a_late_line_that_decode_holds_does_not_empty_the_seats() {
+    const LINE: usize = 12;
+    const LOOKS: usize = 10;
+    let mut r = Router::new(cycle_config(24), Vec::new());
+    for i in 0..80 {
+        let id = format!("f{i}");
+        seat_done(&mut r.s, r.gate.as_ref(), &id, "silver", CONTEXT).await;
+    }
+    for i in 0..24 {
+        let (turn, x) = (format!("f{i}-2"), ctx(&format!("f{i}"), "silver", false));
+        offer(&mut r.s, &turn, &x, CONTEXT);
+        assert_eq!(r.gate.check(&head(&turn, &x)), go());
+        r.gate.dispatched(&head(&turn, &x), None);
+    }
+    let line: Vec<_> = (0..LINE)
+        .map(|i| (format!("w{i}-1"), ctx(&format!("w{i}"), "silver", false)))
+        .collect();
+    for (turn, x) in &line {
+        offer(&mut r.s, turn, x, CONTEXT);
+    }
+    pass(&r.s, 540).await;
+    for _ in 0..LOOKS {
+        for (turn, x) in &line {
+            assert!(is_hold(r.gate.check(&head(turn, x))));
+        }
+        pass(&r.s, 5).await;
+    }
+    let gone = paused(&r.s).len();
+    assert!(gone >= LOOKS, "the line still gets seats: {gone}");
+    assert!(
+        gone <= LINE + LOOKS,
+        "{gone} of 56 idle families lost their seat"
+    );
+}
+
 /// `a` left 20 minutes ago; its last turn said it would pause 45 s. `b` paused a second ago. The
 /// waiter gets the seat of `a`: nobody misses it.
 #[tokio::test(start_paused = true)]

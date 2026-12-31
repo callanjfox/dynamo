@@ -10,7 +10,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 use super::{Outcome, State};
-use crate::admission::HoldReason;
+use crate::admission::{HoldReason, SeatNeed};
 use crate::config::IdleSeats;
 use crate::fairness::{self, RotateWhy, StopBy};
 use crate::session::{SeatState, Session};
@@ -240,10 +240,10 @@ impl State {
         }
         self.last_rotate_check = Some(now);
         let mut wanted: BTreeMap<String, usize> = BTreeMap::new();
-        for tier in self.short_tiers() {
+        for (tier, need) in self.short_tiers() {
             let needs = self.line_needs(&tier, now);
             let pace = self.paces.entry(tier.clone()).or_default();
-            wanted.insert(tier, pace.allow(now, needs));
+            wanted.insert(tier, pace.allow(now, needs, need == SeatNeed::Now));
         }
         let mut rotations = fairness::rotations(&self.config, &self.table, now, &wanted);
         self.hold_rotations(&mut rotations);

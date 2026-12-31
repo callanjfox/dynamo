@@ -221,7 +221,7 @@ pub const ROTATE_CHECK_S: f64 = 5.0;
 /// The pace serves a line within this share of its limit: a freed seat takes a moment to fill, and
 /// seated families stop when they stop.
 pub const PACE_AIM: f64 = 0.9;
-/// A seat given up counts as not taken yet for this long, s.
+/// A seat given up counts as not taken yet for this long, s, unless the running turns hold the line.
 const TAKEN_WITHIN_S: f64 = 10.0;
 /// A hinted next think of at least this makes a request a stopping point, for a session that
 /// does not send the stopping-point hint.
@@ -283,6 +283,8 @@ pub struct Pace {
     at: Option<Instant>,
     /// Seats given up that no waiter of the tier took yet, oldest first.
     untaken: VecDeque<Instant>,
+    /// Since when the turns that run hold the line, as of the last look.
+    held_from: Option<Instant>,
 }
 
 impl Default for Pace {
@@ -292,6 +294,7 @@ impl Default for Pace {
             look: 1.0,
             at: None,
             untaken: VecDeque::new(),
+            held_from: None,
         }
     }
 }
@@ -299,8 +302,10 @@ impl Default for Pace {
 impl Pace {
     /// How many seats may go at `now`, with a line that needs `per_s` of them a second. More than
     /// one only while the waiters take the seats given up before: a line held by something else
-    /// must not empty the tier's seats.
-    pub fn allow(&mut self, now: Instant, per_s: f64) -> usize {
+    /// must not empty the tier's seats. `seats_help`: a seat is what the line waits for. Else it is
+    /// held by the turns that run, and a seat that nobody took stays counted for as long as that
+    /// lasts: one seat goes per look, whatever the line needs.
+    pub fn allow(&mut self, now: Instant, per_s: f64, seats_help: bool) -> usize {
         let per_s = per_s.max(1.0 / ROTATE_CHECK_S);
         let secs = |at: Instant| now.saturating_duration_since(at).as_secs_f64();
         let grown = self.allowed + self.at.map_or(0.0, |at| secs(at) * per_s);
@@ -309,10 +314,13 @@ impl Pace {
         // What a look leaves over is less than one; unused looks do not add up.
         self.allowed = grown.min(if look > 1.0 { look + 1.0 } else { 1.0 });
         self.at = Some(now);
+        let held_from = (!seats_help).then(|| self.held_from.unwrap_or(now));
+        self.held_from = held_from;
+        let from = held_from.unwrap_or(now);
         while self
             .untaken
             .front()
-            .is_some_and(|&at| secs(at) > TAKEN_WITHIN_S)
+            .is_some_and(|&at| from.saturating_duration_since(at).as_secs_f64() > TAKEN_WITHIN_S)
         {
             self.untaken.pop_front();
         }
@@ -1270,16 +1278,16 @@ mod tests {
         let t0 = Instant::now();
         let at = |s| t0 + Duration::from_secs(s);
         let mut p = Pace::default();
-        assert_eq!(p.allow(at(0), 0.0), 1);
+        assert_eq!(p.allow(at(0), 0.0, true), 1);
         p.gave(at(0));
-        assert_eq!(p.allow(at(1), 0.0), 0, "a look out of turn");
-        assert_eq!(p.allow(at(5), 0.0), 1);
-        assert_eq!(p.allow(at(500), 0.0), 1, "unused looks do not add up");
+        assert_eq!(p.allow(at(1), 0.0, true), 0, "a look out of turn");
+        assert_eq!(p.allow(at(5), 0.0, true), 1);
+        assert_eq!(p.allow(at(500), 0.0, true), 1, "unused looks do not add up");
         // 0.5 a second: 2.5 per look, so 2 and 3 in turn while the waiters take them.
         let mut given = 0;
         for look in 0..20 {
             let now = at(505 + 5 * look);
-            for _ in 0..p.allow(now, 0.5) {
+            for _ in 0..p.allow(now, 0.5, true) {
                 p.gave(now);
                 p.took();
                 given += 1;
@@ -1289,7 +1297,7 @@ mod tests {
         // Nobody takes them: back to one per look.
         for look in 0..4 {
             let now = at(700 + 5 * look);
-            let n = p.allow(now, 0.5);
+            let n = p.allow(now, 0.5, true);
             assert_eq!(n, if look == 0 { 3 } else { 1 }, "look {look}");
             (0..n).for_each(|_| p.gave(now));
         }

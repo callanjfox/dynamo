@@ -3,7 +3,7 @@
 
 //! The dispatch gate: whether a waiting turn may go now, and why not.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use dynamo_kv_router::plugins::experimental::dispatch_gate::DispatchDecision;
@@ -172,13 +172,13 @@ impl State {
         }
     }
 
-    /// The tiers short of seats now: the front of the tier's line is held, and either a freed seat
+    /// The tiers short of seats now, with what their lines need: the front of the tier's line is held, and either a freed seat
     /// relieves that hold or a family has waited [`BACKLOG_WAIT_S`]. Counts the tier's family
     /// seats and waiters ([`SessionTable::tier_load`]), never every session: a subagent on its
     /// parent's seat is not top-level, so a family is one unit. To make the family the
     /// fairness unit beyond that, only this count and the candidate rule in
     /// [`fairness::rotations`] change.
-    pub(super) fn short_tiers(&self) -> BTreeSet<String> {
+    pub(super) fn short_tiers(&self) -> BTreeMap<String, SeatNeed> {
         self.seat_needs
             .borrow()
             .iter()
@@ -187,7 +187,7 @@ impl State {
                 SeatNeed::IfItLasts => self.longest_wait_s(tier) >= BACKLOG_WAIT_S,
                 SeatNeed::Now => self.table.tier_load(tier).waiting_top > 0,
             })
-            .map(|(tier, _)| tier.clone())
+            .map(|(tier, need)| (tier.clone(), *need))
             .collect()
     }
 
