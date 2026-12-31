@@ -314,6 +314,8 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 - **Slightly more `bronze` users waited long than before the change:** 9.8% of them for 10 minutes or more. We had set 9.1% as our limit before the run. The difference is about 13 users, and we have not measured how much this figure varies between runs.
 - **One `bronze` request never ended for its client,** although the frontend had counted it as finished. It happened once in the run with the burst too, and in runs of other versions and of Duru. The likely cause is fixed: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
 
+**Do not compare output between the cases.** With the same users, case A gave about 7% more weighted output on the set-up of these guides than on our test set-up: 16,870 and 16,910 in two runs, against 15,740 to 16,000 in three, on different versions of the scheduler. The vLLM version is the likely cause, but other parts differ too, and we have not tested them one by one. Each table compares runs on one set-up.
+
 #### Case A with a burst of silver users
 
 The same set-up with many new `silver` users at minute 30, seed 59.
@@ -330,7 +332,7 @@ Of the `bronze` users, 6.5% waited 10 minutes or more for a first token. We had 
 
 #### Case B
 
-Case B ran for 75 minutes on the same set-up as case A. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
+Case B ran for 75 minutes on the same GPUs and the same number of workers as case A, but on our own test set-up, not the one in these guides. It has a development build of vLLM 0.35.0 in place of the release. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
 
 Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The version before and the policy classes had the same users, in earlier runs.
 
@@ -355,7 +357,7 @@ Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The
 
 #### Case C
 
-Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool. It ran for 75 minutes on the same set-up as case A, with an 80 GB pool.
+Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool. It ran for 75 minutes on the same test set-up as case B, with an 80 GB pool.
 
 | Minutes 15-75 | This version | Version before |
 | --- | --- | --- |
