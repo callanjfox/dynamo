@@ -318,7 +318,7 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 
 #### Case A with a burst of silver users
 
-The same set-up with many new `silver` users at minute 30, seed 59.
+The users of case A, seed 59, with many new `silver` users at minute 30. Both runs were on our own test set-up, not the one in these guides: the same GPUs and the same number of workers, but a development build of vLLM 0.35.0 in place of the release.
 
 | Minutes | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
 | --- | --- | --- |
@@ -332,7 +332,7 @@ Of the `bronze` users, 6.5% waited 10 minutes or more for a first token. We had 
 
 #### Case B
 
-Case B ran for 75 minutes on the same GPUs and the same number of workers as case A, but on our own test set-up, not the one in these guides. It has a development build of vLLM 0.35.0 in place of the release. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
+Case B ran for 75 minutes on the same test set-up as the burst. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
 
 Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The version before and the policy classes had the same users, in earlier runs.
 
@@ -357,7 +357,7 @@ Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The
 
 #### Case C
 
-Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool. It ran for 75 minutes on the same test set-up as case B, with an 80 GB pool.
+Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool. It ran for 75 minutes on the same test set-up as the burst and case B, with an 80 GB pool.
 
 | Minutes 15-75 | This version | Version before |
 | --- | --- | --- |
