@@ -153,7 +153,7 @@ Retry the same request with the same session id, tenant, tier and class headers.
 
 In a `cycle` tier, a request that would start a new family may be refused at once, before it waits at all. This happens when the family would wait too long to get a turn, so the client learns it early instead of after `max_wait_s`. [Taking turns](how-it-works.md#taking-turns) has the rules.
 
-This 429 keeps the family's place among those refused: the one refused first is let in first. Its message starts with `no_capacity`, where the message of a wait-limit refusal is `request deadline exceeded`. A gateway can send the family to another pool. 
+This 429 keeps the family's place among those refused: the one refused first is let in first. Its message starts with `no_capacity`, where the message of a wait-limit refusal is `request deadline exceeded`. A gateway can send the family to another pool.
 
 - Retry with the same session id, at least once a minute. The reference client's backoff, 30 seconds at the most, is enough.
 - A family that has not tried for a minute holds nobody up. It keeps its place for one wait limit after its latest 429, so a slower client is still ahead of later ones when it tries again.
