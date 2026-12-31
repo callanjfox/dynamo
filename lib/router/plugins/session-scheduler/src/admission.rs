@@ -299,6 +299,17 @@ pub struct SeatInputs<'a> {
 
 /// Seats a live-capacity estimate never goes past, per decode worker.
 pub(crate) const MAX_BATCH_PER_WORKER: u64 = 4096;
+
+/// The live cap ([`SeatInputs::live_room`]).
+struct LiveRoom {
+    /// Each class's seats at its own measured duty.
+    pred: f64,
+    /// What one more seat of the class adds.
+    duty: f64,
+    /// The batch the ITL allows.
+    cap: f64,
+}
+
 /// Lowest duty the live cap divides by (a pool of idle seats would otherwise get no cap).
 pub(crate) const MIN_DUTY: f64 = 0.05;
 
@@ -575,10 +586,11 @@ impl SeatInputs<'_> {
             (Some(forecast), Some(itl_s)) if !self.under_floor(&s.tier) => {
                 let limit_s = cb.decode_headroom * itl_s;
                 let workers = u64::from(self.pool.decode_workers.max(1));
-                let batch =
-                    forecast
-                        .fitted
-                        .max_batch(self.mean_context(s), limit_s, MAX_BATCH_PER_WORKER);
+                let batch = forecast.fitted.max_batch(
+                    self.mean_context(s.turn_tokens()),
+                    limit_s,
+                    MAX_BATCH_PER_WORKER,
+                );
                 // A target class's turns count once placed on a decode worker: a turn still in
                 // prefill or hand-off holds no decode slot.
                 let placed = |(sent, cap): (u64, u64)| {
@@ -652,9 +664,9 @@ impl SeatInputs<'_> {
 
     /// The decode cap holds each of this filler session's turns against the workers' limits, so
     /// its seats need no room kept by the live cap.
-    fn filler_held_by_turn(&self, s: &Session) -> bool {
-        self.worker_limits.is_some_and(|l| l.is_filler(&s.class))
-            && !self.config.is_promised_tier(&s.tier)
+    fn filler_held_by_turn(&self, tier: &str, class: &str) -> bool {
+        self.worker_limits.is_some_and(|l| l.is_filler(class))
+            && !self.config.is_promised_tier(tier)
     }
 
     /// The expected wait for a decode slot: with the turns in flight at or over the cap, the
@@ -761,13 +773,13 @@ impl SeatInputs<'_> {
         late(1, 0) || late(new, cached)
     }
 
-    /// Mean context of the turns in flight with this one added. Only turns in flight are in
-    /// the decode batch; idle seats' context (in TOTAL) is not.
-    fn mean_context(&self, s: &Session) -> u64 {
+    /// Mean context of the turns in flight with one of `turn_tokens` added. Only turns in flight
+    /// are in the decode batch; idle seats' context (in TOTAL) is not.
+    fn mean_context(&self, turn_tokens: u64) -> u64 {
         let (tokens, in_flight) = self.table.tier_loads().values().fold((0, 0), |(t, n), l| {
             (t + l.in_flight_tokens, n + l.in_flight)
         });
-        (tokens + s.turn_tokens()) / (in_flight + 1)
+        (tokens + turn_tokens) / (in_flight + 1)
     }
 
     /// The turn's prefill: its input less the best cached prefix, and that prefix.
@@ -809,7 +821,7 @@ impl SeatInputs<'_> {
         };
         let limit_s = cb.decode_headroom * itl_s;
         let workers = u64::from(self.pool.decode_workers.max(1));
-        let context = self.mean_context(s);
+        let context = self.mean_context(s.turn_tokens());
         let batch = self
             .pool
             .decode_batch
@@ -826,35 +838,58 @@ impl SeatInputs<'_> {
             return Err(HoldReason::Decode { step_s, limit_s });
         }
         if !self.under_floor(&s.tier)
-            && !self.config.cap_exempt(&s.tier)
-            && !self.filler_held_by_turn(s)
+            && let Some(LiveRoom { pred, duty, cap }) =
+                self.live_room(&s.tier, &s.class, s.turn_tokens())
         {
-            // Each class's seats at its own measured duty,
-            // plus this session at its class's, against the batch the ITL allows.
-            let batch = forecast
-                .fitted
-                .max_batch(context, limit_s, MAX_BATCH_PER_WORKER);
-            let room = self.worker_room(&s.class);
-            let cap = room.map_or(batch.saturating_mul(workers), |(_, cap)| cap) as f64;
-            // A target class's seats leave the filler's out, as its turns do.
-            let counts = |c: &str| {
-                self.worker_limits
-                    .is_none_or(|w| w.is_filler(&s.class) || !w.is_filler(c))
-            };
-            let duty = |c: &str| self.duty.get(c).copied().unwrap_or(0.5).max(MIN_DUTY);
-            let pred: f64 = self
-                .table
-                .class_loads()
-                .iter()
-                .filter(|(c, _)| counts(c))
-                .map(|(c, l)| l.seats as f64 * duty(c))
-                .sum();
-            let pred_with = pred + duty(&s.class);
+            let pred_with = pred + duty;
             if pred_with > cap {
                 return Err(HoldReason::LiveCap { pred_with, cap });
             }
         }
         Ok(())
+    }
+
+    /// The live cap for seats of (`tier`, `class`), with one more turn of `turn_tokens` on decode.
+    /// `None`: nothing sizes it, or the pair is left out of it.
+    fn live_room(&self, tier: &str, class: &str, turn_tokens: u64) -> Option<LiveRoom> {
+        if self.config.cap_exempt(tier) || self.filler_held_by_turn(tier, class) {
+            return None;
+        }
+        let forecast = self.forecast?;
+        let limit_s =
+            self.config.admission.checks.compute_budget.decode_headroom * self.tightest_itl_s()?;
+        let workers = u64::from(self.pool.decode_workers.max(1));
+        let batch = forecast.fitted.max_batch(
+            self.mean_context(turn_tokens),
+            limit_s,
+            MAX_BATCH_PER_WORKER,
+        );
+        let room = self.worker_room(class);
+        let cap = room.map_or(batch.saturating_mul(workers), |(_, cap)| cap) as f64;
+        // A target class's seats leave the filler's out, as its turns do.
+        let counts = |c: &str| {
+            self.worker_limits
+                .is_none_or(|w| w.is_filler(class) || !w.is_filler(c))
+        };
+        let duty = |c: &str| self.duty.get(c).copied().unwrap_or(0.5).max(MIN_DUTY);
+        let pred = self
+            .table
+            .class_loads()
+            .iter()
+            .filter(|(c, _)| counts(c))
+            .map(|(c, l)| l.seats as f64 * duty(c))
+            .sum();
+        Some(LiveRoom {
+            pred,
+            duty: duty(class),
+            cap,
+        })
+    }
+
+    /// How many more seats of (`tier`, `class`) the live cap leaves room for. `None`: no live cap.
+    pub fn seats_left(&self, tier: &str, class: &str) -> Option<f64> {
+        let LiveRoom { pred, duty, cap } = self.live_room(tier, class, 0)?;
+        Some(((cap - pred) / duty).max(0.0))
     }
 
     /// The prefill workers' time in the rate rule's window, s.
@@ -1387,7 +1422,7 @@ mod tests {
         seat(&mut table, "busy", "silver", 1_000, true);
         let t0 = Instant::now();
         let i = inputs(&c, &table, pool(100_000_000, 0), Some(&forecast));
-        assert_eq!(i.mean_context(&session("a", "silver", t0, 1_000)), 1_000);
+        assert_eq!(i.mean_context(1_000), 1_000);
         // A 150k-token turn prefills under the 8 s target from scratch; behind 30 requests its
         // forecast passes 1.2 x 8 s and it waits. Alone, with all but 1,000 tokens cached on a
         // worker its own prefill is about .1 s and it seats.
@@ -1768,6 +1803,28 @@ mod tests {
         let i = inputs(&last, &waiting, huge_pool(), Some(&queued));
         assert_eq!(i.tightest_live_ttft_s(&new), None);
         assert!(i.prefill_check(&new).is_ok());
+    }
+
+    /// The live cap's room shrinks by one with each seat at duty 1, and by less at a lower duty.
+    #[test]
+    fn seats_left_is_what_the_live_cap_still_takes() {
+        let forecast = m1_forecast(&m1());
+        let c = kv_only();
+        let left = |seats: usize, duty: f64, tier: &str| {
+            let mut table = SessionTable::new(10_000);
+            for n in 0..seats {
+                seat(&mut table, &format!("s{n}"), "silver", 100_000, false);
+            }
+            let duty = BTreeMap::from([("standard".to_owned(), duty)]);
+            let mut i = inputs(&c, &table, huge_pool(), Some(&forecast));
+            i.duty = &duty;
+            i.seats_left(tier, "standard")
+        };
+        let ten = left(10, 1.0, "silver").unwrap();
+        assert!((ten - left(11, 1.0, "silver").unwrap() - 1.0).abs() < 1e-9);
+        assert!((left(10, 0.5, "silver").unwrap() - (2.0 * ten + 10.0)).abs() < 1e-9);
+        assert_eq!(left(ten as usize + 11, 1.0, "silver"), Some(0.0), "full");
+        assert_eq!(left(10, 1.0, "gold"), None, "no live cap");
     }
 
     #[test]

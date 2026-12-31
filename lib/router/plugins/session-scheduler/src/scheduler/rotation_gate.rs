@@ -430,7 +430,13 @@ impl State {
             .and_then(|m| m.rate(rot::min_backlog_s(limit_s)));
         let n = (load.seats + load.waiting_top) as f64 + idle.weight;
         let projected = rate.map_or(0.0, |r| rot::projected_wait_s(n, load.seats, r));
-        let projected_new = rate.map_or(0.0, |r| rot::projected_wait_s(n + 1.0, load.seats, r));
+        let growth = self.rotation_meters.get(tier).map_or(0.0, |m| m.growth());
+        let seats_left = self
+            .seat_inputs(now)
+            .seats_left(tier, &self.tier_class(tier));
+        let projected_new = rate.map_or(0.0, |r| {
+            rot::new_family_wait_s(n + 1.0, load.seats, r, growth, seats_left)
+        });
         let errors = self.wait_errors.entry(tier.to_owned()).or_default();
         let waiting = self.expected.values().filter(|(t, _)| t == tier);
         let correction = errors.correction(
@@ -448,6 +454,8 @@ impl State {
             n,
             armed: rate.is_some(),
             rate_per_s: rate,
+            growth_per_s: growth,
+            seats_left,
             slice_s: rate.filter(|r| *r > 0.0).map(|r| load.seats as f64 / r),
             projected_s: projected.is_finite().then_some(projected),
             projected_new_s: projected_new.is_finite().then_some(projected_new),

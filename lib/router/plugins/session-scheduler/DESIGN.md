@@ -187,7 +187,9 @@ The forecast wait is `(N + 1 - S) / R`:
 
 - S is the tier's seats.
 - N is the families seated, waiting, or idle for under 900 s. Idle ones count by their chance of coming back.
-- R is the seats its waiters get per second while the tier has a queue.
+- R is the seats its waiters get per second while the tier has a queue: seats given up, and seats the tier added over the last 2 minutes (its growth).
+
+Growth ends when the live cap is full. So the forecast is the longer of `(N + 1 - S) / R` and `(N + 1 - S - room) / (R - growth)`, where room is how many more seats of the tier the live cap takes now (`seats_left` in `admission.rs`). A tier outside the live cap is judged on the first alone.
 
 The forecast is multiplied by a correction, read from the last 128 families: the factor that would have covered `let_in_on_time` of their real waits. It is never under 1, and is 1 until 20 families are judged.
 
@@ -345,7 +347,7 @@ jq -c '{t, r: .rotation.silver}' scheduler.seats.jsonl | tail -3
 | Everyone waits `behind_earlier` | `ahead` on those lines: who is ahead, its state, its own verdict | The head is held on its own size. If `ahead.away` is true, check the absent rule |
 | Idle pool, `ttft` or `decode` holds | `tab` and `fit` against `step` in the forecast log | Speed table or `engine_and_cache` does not match the engine |
 | New families refused although seats are free | `rules` and `returning_waited_s` in the refusal log | `returning_wait`: someone let in before is waiting. A free seat is given only when nobody is in line, and to one of the first 8 refused |
-| New families refused, forecast looks too long | `rotation.<tier>.correction`, `rate_per_s` | Bursty turnover raised the correction, or R is low because nobody reaches a stopping point |
+| New families refused, forecast looks too long | `rotation.<tier>.correction`, `rate_per_s`, `growth_per_s`, `seats_left` | Bursty turnover raised the correction, R is low because nobody reaches a stopping point, or most of R is growth and `seats_left` is small |
 | Waits pass the limit | Seat log: whose seats were taken, `rotate`, and which tier got them | A higher tier near its limit, or seats still filling after a start |
 | A returning user was refused | Its last `unseat` and `leave`; `kind` in the refusal log | `lapsed`: it left by itself over 900 s ago, or `keep_place_s` ran out |
 | A retry waited from scratch | The refused attempt and the retry | A different turn id, or a retry more than one wait limit after the 429 |
@@ -368,6 +370,7 @@ Run them with `cargo test -p dynamo-session-scheduler`.
 | Who the scheduler unseats may come back | `a_family_whose_seat_was_taken_is_never_refused_while_it_keeps_its_place`, `a_family_whose_idle_seat_ended_for_kv_keeps_its_place` |
 | Families let in come before new ones | `a_waiting_returning_family_holds_other_unseats_and_the_door` |
 | The family refused first is let in first | `a_family_refused_first_is_let_in_first_while_it_tries`, `a_free_seat_goes_to_one_of_the_first_refused`, `a_place_at_the_door_ends_when_nobody_retries` |
+| Growth past the live cap is not counted on | `a_new_family_does_not_count_on_growth_past_the_live_cap`, `growth_counts_only_while_the_live_cap_has_room`, `seats_left_is_what_the_live_cap_still_takes` |
 | The door of a best-effort tier shuts later | `a_returning_wait_shuts_a_best_effort_door_at_admit_below_and_a_promised_one_at_half` |
 | A free seat with nobody in line is given | `a_free_seat_with_nobody_in_line_is_never_refused` |
 | A gated tier is one line | `a_gated_tier_is_one_line_by_time_waited` |
@@ -400,7 +403,7 @@ The behavior in items 1 and 3 to 5 was seen in offline replay of earlier builds 
    - Part of it came with the rule that a sub-agent keeps its family's seat: the same eight seeds had 385 late without it. How it adds to them is not known.
    - Tried and dropped: a brake on giving up seats while `prefill_rho` holds the line. Late families fell from 720 to 384 on the four seeds it was built on, and rose from 188 to 221 on four new ones.
 3. **Late first tokens come in bursts.** Where a tier has the family cap, most turns held then are sub-agent turns held by `family_cap`. The example policies turn it off for `silver` for this reason. Seen in replay, and in live runs of case B with the cap on. In the live bursts most late `silver` turns were short sub-agent turns that `family_cap` had held for about as long as the first-token target. Long prompts are not the cause.
-4. **The door is a lottery among those refused.** A retry is judged against the line as it is then, so a family that came later can get in first. In case C on this version, 532 to 832 of about 2,200 `bronze` families were refused at the door (seeds 53, 59, 61 and 67). 341 to 392 had no answer by the end, all of whom had come in the second hour.
+4. **Order at the door does not make room.** Families refused get in in the order they came, so everyone waits a middling time instead of a few waiting very long, and as many are still refused. In case C on the release before this rule, 532 to 832 of about 2,200 `bronze` families were refused at the door (seeds 53, 59, 61 and 67). 341 to 392 had no answer by the end, all of whom had come in the second hour.
 5. **Users who never leave keep others out.** With long stays, some families are never seated.
 6. **Turns of seated families skip the first-token and decode checks.** Only new seats are judged.
 7. **With every decode worker lost, the plugin counts the prefill workers as decode.** `RouterPool` falls back to the classifier's own workers.

@@ -105,6 +105,18 @@ pub fn projected_wait_s(n: f64, seats: u64, rate_per_s: f64) -> f64 {
     }
 }
 
+/// The projected wait of a new family. The rate counts the pool's growth ([`crate::turnover`]),
+/// which ends when the live cap has no `room` for more seats: from then on only seats given up
+/// turn over.
+/// `room` is `None` where no live cap holds the tier.
+pub fn new_family_wait_s(n: f64, seats: u64, rate: f64, growth: f64, room: Option<f64>) -> f64 {
+    let wait = projected_wait_s(n, seats, rate);
+    let Some(room) = room.filter(|_| growth > 0.0) else {
+        return wait;
+    };
+    wait.max(projected_wait_s(n - room, seats, rate - growth))
+}
+
 /// One gated tier's rotation, as the latest sweep measured it (seats lines, gauges).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct TierRotation {
@@ -122,6 +134,10 @@ pub struct TierRotation {
     /// Seats a queue of the tier gets per second (R), once armed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rate_per_s: Option<f64>,
+    /// Of that, seats the pool added (its growth), and how many more the live cap leaves room for.
+    pub growth_per_s: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seats_left: Option<f64>,
     /// Slice time S / R, s (T).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub slice_s: Option<f64>,
@@ -159,6 +175,8 @@ impl TierRotation {
             n: 0.0,
             armed: false,
             rate_per_s: None,
+            growth_per_s: 0.0,
+            seats_left: None,
             slice_s: None,
             projected_s: None,
             projected_new_s: None,
@@ -178,7 +196,8 @@ impl TierRotation {
         let Some(rate) = rate_per_s else {
             return (true, 0.0);
         };
-        let w = projected_wait_s(self.n + extra + 1.0, self.seats, rate);
+        let n = self.n + extra + 1.0;
+        let w = new_family_wait_s(n, self.seats, rate, self.growth_per_s, self.seats_left);
         (w * self.correction <= share * self.limit_s, w)
     }
 }
@@ -437,6 +456,27 @@ mod tests {
         assert_eq!(projected_wait_s(9.0, 10, 0.0), 0.0);
         assert_eq!(projected_wait_s(16.0, 10, 0.1), 60.0);
         assert_eq!(projected_wait_s(11.0, 10, 0.0), f64::INFINITY);
+    }
+
+    /// 30 families over the seats at 1 a second, .8 of it growth.
+    #[test]
+    fn growth_counts_only_while_the_live_cap_has_room() {
+        let wait = |room| new_family_wait_s(40.0, 10, 1.0, 0.8, room);
+        assert!((wait(None) - 30.0).abs() < 1e-9, "no live cap");
+        assert!((wait(Some(50.0)) - 30.0).abs() < 1e-9, "room for all");
+        assert!(
+            (wait(Some(24.0)) - 30.0).abs() < 1e-9,
+            "room for the growth"
+        );
+        assert!(
+            (wait(Some(20.0)) - 50.0).abs() < 1e-9,
+            "10 wait for seats given up"
+        );
+        assert!((wait(Some(0.0)) - 150.0).abs() < 1e-9, "full");
+        assert_eq!(
+            new_family_wait_s(40.0, 10, 0.8, 0.8, Some(0.0)),
+            f64::INFINITY
+        );
     }
 
     /// Unarmed, every family is admitted; armed, one more family is admitted while the wait

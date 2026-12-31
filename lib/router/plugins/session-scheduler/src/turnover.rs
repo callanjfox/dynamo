@@ -83,7 +83,7 @@ impl TurnoverMeter {
     }
 
     /// Seats the pool added per second over the last [`GROWTH_S`]; 0 while it shrank.
-    fn growth(&self) -> f64 {
+    pub fn growth(&self) -> f64 {
         match (self.seats.front(), self.seats.back()) {
             (Some((from, before)), Some((to, now))) if to > from => {
                 now.saturating_sub(*before) as f64 / (to - from)

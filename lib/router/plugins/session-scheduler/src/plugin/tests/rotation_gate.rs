@@ -262,6 +262,41 @@ async fn a_family_refused_first_is_let_in_first_while_it_tries() {
     }
 }
 
+/// The pool added a seat in the last seconds, so waiters seem to get seats fast. With the live cap
+/// full it will not add another, and only seats given up count.
+#[tokio::test(start_paused = true)]
+async fn a_new_family_does_not_count_on_growth_past_the_live_cap() {
+    for (duty, wait) in [(0.05, 1.0 / 0.11), (1e9, 1.0 / 0.01)] {
+        let mut c = rotation_config(600.0);
+        let steps = crate::config::tests::m1().admission.checks.compute_budget;
+        c.admission.checks.compute_budget.step_table = steps.step_table;
+        let mut s = scheduler(c, 10_000);
+        let gate = s.dispatch_gate().unwrap();
+        for (i, id) in ["a", "b"].into_iter().enumerate() {
+            let who = ctx(id, "silver", false);
+            offer(&mut s, id, &who, 300);
+            if i == 1 {
+                let mut state = s.inner().state.lock();
+                state.set_duty_for_test("standard", duty);
+            }
+            gate.dispatched(&head(id, &who), None);
+            if i == 0 {
+                {
+                    let mut state = s.inner().state.lock();
+                    state.set_rotation_rate_for_test("silver", 18.0, Instant::now());
+                }
+                pass(&s, 1).await;
+                pass(&s, 9).await;
+            }
+        }
+        pass(&s, 1).await;
+        let state = s.inner().state.lock();
+        let r = state.rotation_for_test("silver").unwrap();
+        let projected = r.projected_new_s.unwrap();
+        assert!((projected / wait - 1.0).abs() < 0.1, "{projected} {r:?}");
+    }
+}
+
 /// A place at the door ends one wait limit after the family's latest try.
 #[tokio::test(start_paused = true)]
 async fn a_place_at_the_door_ends_when_nobody_retries() {

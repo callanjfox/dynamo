@@ -69,7 +69,7 @@ For each tier the plugin knows:
 - N, the families in the rotation: seated, waiting, and those that went idle in the last 15 minutes, each idle one weighted by its chance of coming back soon;
 - R, how many seats the tier's waiters get per second, measured while families wait.
 
-The forecast wait of one more family is `(N + 1 - S) / R`. It is an average, and seats come free in bursts, so it is multiplied by a correction read from recent families: how long they really waited against what was forecast. The correction is never under 1, and it is 1 until 20 families have been judged. `advanced.let_in_on_time` sets the share of recent families it must cover.
+The forecast wait of one more family is `(N + 1 - S) / R`. While the tier is still adding seats, R counts them only as far as decode has room for more. The forecast is an average, and seats come free in bursts, so it is multiplied by a correction read from recent families: how long they really waited against what was forecast. The correction is never under 1, and it is 1 until 20 families have been judged. `advanced.let_in_on_time` sets the share of recent families it must cover.
 
 A new family is let in while the corrected forecast is at most `admit_below` x `max_wait_s`, by default 90% of the limit.
 
