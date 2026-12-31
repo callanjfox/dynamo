@@ -199,7 +199,7 @@ The forecast is multiplied by a correction, read from the last 128 families: the
 - A family is known by its id, or by the parent its sub-agent names. No header is needed.
 - It holds others up for 60 s after its latest try. Its place is kept for one wait limit after its latest 429, as for a family refused at that limit.
 - The wait limit starts when it is let in. It joins the end of the line, behind families that come back.
-- A free seat with nobody in line goes to whoever tries, so no seat stays empty for someone who may not come.
+- A free seat with nobody in line goes to one of the first 8 refused, whoever tries first. It would stay empty for longer if it waited for the very first.
 - The order is right to one retry pause: when two fit, the one that tries first joins first.
 - It changes who waits. It does not let more families in.
 
@@ -344,12 +344,12 @@ jq -c '{t, r: .rotation.silver}' scheduler.seats.jsonl | tail -3
 | --- | --- | --- |
 | Everyone waits `behind_earlier` | `ahead` on those lines: who is ahead, its state, its own verdict | The head is held on its own size. If `ahead.away` is true, check the absent rule |
 | Idle pool, `ttft` or `decode` holds | `tab` and `fit` against `step` in the forecast log | Speed table or `engine_and_cache` does not match the engine |
-| New families refused although seats are free | `rules` and `returning_waited_s` in the refusal log | `returning_wait`: someone let in before is waiting. A free seat is given only when nobody is in line |
+| New families refused although seats are free | `rules` and `returning_waited_s` in the refusal log | `returning_wait`: someone let in before is waiting. A free seat is given only when nobody is in line, and to one of the first 8 refused |
 | New families refused, forecast looks too long | `rotation.<tier>.correction`, `rate_per_s` | Bursty turnover raised the correction, or R is low because nobody reaches a stopping point |
 | Waits pass the limit | Seat log: whose seats were taken, `rotate`, and which tier got them | A higher tier near its limit, or seats still filling after a start |
 | A returning user was refused | Its last `unseat` and `leave`; `kind` in the refusal log | `lapsed`: it left by itself over 900 s ago, or `keep_place_s` ran out |
 | A retry waited from scratch | The refused attempt and the retry | A different turn id, or a retry more than one wait limit after the 429 |
-| Someone who came later got in first | `ahead_at_door` in both families' refusals, and the time of their tries | The earlier one had not tried for 60 s, both fitted, or a seat was free with nobody in line |
+| Someone who came later got in first | `ahead_at_door` in both families' refusals, and the time of their tries | The earlier one had not tried for 60 s, both fitted, or a seat was free with nobody in line and both were among the first 8 |
 | Bronze gets nothing | `batch_yield.kv` and `batch_yield.guard` in the seats log | Expected while a tier with a goal is short. With under 30 judged turns, `guard` counts only the lateness those turns prove, so a cluster that just started or has little to do does not hold bronze |
 | Late turns in bursts | `family_cap` holds by family | One parent started many sub-agents on a full pool, in a tier whose `family_cap` is on |
 | Sub-agents hold seats of their own | `family` in the seat log; `family_mismatches` in the stats | The first request had no parent header, or another tier or class |
@@ -367,7 +367,7 @@ Run them with `cargo test -p dynamo-session-scheduler`.
 | Another turn id is another turn | `a_request_naming_another_turn_is_not_the_refused_turns_retry` |
 | Who the scheduler unseats may come back | `a_family_whose_seat_was_taken_is_never_refused_while_it_keeps_its_place`, `a_family_whose_idle_seat_ended_for_kv_keeps_its_place` |
 | Families let in come before new ones | `a_waiting_returning_family_holds_other_unseats_and_the_door` |
-| The family refused first is let in first | `a_family_refused_first_is_let_in_first_while_it_tries`, `a_place_at_the_door_ends_when_nobody_retries` |
+| The family refused first is let in first | `a_family_refused_first_is_let_in_first_while_it_tries`, `a_free_seat_goes_to_one_of_the_first_refused`, `a_place_at_the_door_ends_when_nobody_retries` |
 | The door of a best-effort tier shuts later | `a_returning_wait_shuts_a_best_effort_door_at_admit_below_and_a_promised_one_at_half` |
 | A free seat with nobody in line is given | `a_free_seat_with_nobody_in_line_is_never_refused` |
 | A gated tier is one line | `a_gated_tier_is_one_line_by_time_waited` |

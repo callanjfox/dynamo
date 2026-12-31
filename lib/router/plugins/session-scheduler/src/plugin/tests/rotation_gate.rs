@@ -831,6 +831,28 @@ async fn a_free_seat_with_nobody_in_line_is_never_refused() {
     assert_eq!(gate.check(&head("m1", &m)), go());
 }
 
+/// A free seat goes to one of the first eight refused, not to whoever comes by.
+#[tokio::test(start_paused = true)]
+async fn a_free_seat_goes_to_one_of_the_first_refused() {
+    let mut s = scheduler(rotation_config(120.0), 1_000);
+    let gate = s.dispatch_gate().unwrap();
+    seat_done(&mut s, gate.as_ref(), "a", "silver", 300).await;
+    let slow = |s: &SessionScheduler| {
+        let mut state = s.inner().state.lock();
+        state.set_rotation_rate_for_test("silver", 1.0, Instant::now());
+    };
+    slow(&s);
+    let who = |i: usize| ctx(&format!("n{i}"), "silver", false);
+    for i in 0..9 {
+        // Too large for the room left.
+        assert!(try_offer(&mut s, &format!("n{i}-1"), &who(i), 900).is_err());
+        pass(&s, 1).await;
+    }
+    slow(&s);
+    assert!(try_offer(&mut s, "n8-2", &who(8), 300).is_err(), "8 ahead");
+    assert!(try_offer(&mut s, "n7-2", &who(7), 300).is_ok(), "7 ahead");
+}
+
 /// A sub-agent that arrives before its parent is let in and seated as the head of their family.
 /// The parent joins it: it is never judged as a new family, however full the rotation is.
 #[tokio::test(start_paused = true)]

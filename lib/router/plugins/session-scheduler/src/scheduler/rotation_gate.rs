@@ -18,6 +18,10 @@ use crate::session::{SeatState, Session};
 use crate::telemetry::NO_CAPACITY;
 use crate::wait_error::Expected;
 
+/// A free seat goes to one of this many families refused first, whoever tries first. Clients that
+/// pause up to 30 s try about every 4 s between them, so it is not empty for long.
+const FREE_SEAT_AMONG: u64 = 8;
+
 /// A tier's families between turns, without a seat.
 #[derive(Debug, Clone, Copy, Default)]
 struct IdleMembers {
@@ -125,7 +129,9 @@ impl State {
         let held = returning_waited_s >= self.config.returning_wait_share(&tier) * limit;
         let admit = by_right || in_time && !held;
         let now = offer.ingress;
-        let seat_free = !admit && self.free_seat(offer, lapsed_root.as_deref());
+        let seat_free = !admit
+            && ahead_at_door < FREE_SEAT_AMONG
+            && self.free_seat(offer, lapsed_root.as_deref());
         if admit || seat_free {
             if let Some(door) = self.door.get_mut(&tier) {
                 door.leave(&family);
