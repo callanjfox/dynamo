@@ -171,9 +171,9 @@ A retried session waits from scratch, and `retry_place_kept_total` does not move
 
 ## A client waits forever
 
-The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this in 3 of 34 live runs, one request in each. One of the three runs used Duru and not the session scheduler. In the two runs whose frontend log we have, the frontend had finished the whole answer.
+The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. Before `hyper` 1.11.1 we saw this in 19 of 48 live runs: 26 requests, about 1 in 186,000. Seven of those runs used policy classes, Duru or ThunderAgent and not the session scheduler. We traced nine of the requests in the frontend's log, and it had finished every one of them. The client then waited until its read timeout, or until the run ended.
 
-**Builds with `hyper` before 1.11.1 could lose the end of a reply.** This fits what we saw, but those runs did not prove it. This version has 1.11.1: check `Cargo.lock` if you build from another commit.
+**Builds with `hyper` before 1.11.1 could lose the end of a reply.** This fits what we saw, but those runs did not prove it. This version has 1.11.1, and we saw none in four live runs with it, 441,000 requests. That fits, but at the old rate there was still about a 9% chance of seeing none. Check `Cargo.lock` if you build from another commit.
 
 - Give the client a read timeout that it can live with. It must be longer than the longest `max_wait_s` in the policy, because a request that waits in line gets no bytes.
 - If you see it, save the open sockets (`/proc/net/tcp`) of the client and the frontend before you stop either. They show which side still holds the connection.
