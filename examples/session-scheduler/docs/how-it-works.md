@@ -59,7 +59,7 @@ Each tier also says what happens when more families want a seat than fit (`when_
 
 In a tier with `when_full: cycle`, families take turns. At a stopping point a seated family is paused and the next waiter takes its seat. If nothing limited how many families join, the wait to get a seat back would grow without bound under overload.
 
-So a new family is let in only while its forecast wait fits the tier's `max_wait_s`. Otherwise its request gets an immediate HTTP 429 with the reason `no_capacity` and no place in line, so a gateway can send it elsewhere or the client can retry later. This is on by default for every `cycle` tier. A subagent of a family that is already in is never judged as a new one.
+So a new family is let in only while its forecast wait fits the tier's `max_wait_s`. Otherwise its request gets an immediate HTTP 429 with the reason `no_capacity`, so a gateway can send it elsewhere or the client can retry. It is not in line yet, but it keeps its place among those refused: the families refused before it count in its forecast while they retry, so they are let in first. This is on by default for every `cycle` tier. A subagent of a family that is already in is never judged as a new one.
 
 ### The forecast
 
@@ -167,7 +167,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **The defaults do not adapt to another model or GPU.** They are fixed values in the code. The forecast itself is fitted to your engines while it runs.
 - **Without first-token targets, the default prefill limit only makes new users wait.** In simulation the median new user waited minutes for a first answer. If no class in the policy has such a target, raise the limit. See [No first-token target](configuration.md#no-first-token-target).
 - **It works best when refused users go elsewhere.** If every refused client keeps retrying, the door stays shut and new families wait outside instead of in line.
-- **Refused families have no order.** Each retry is judged against the line as it is then, so a family that arrives later can be let in first.
+- **Refused families are let in in order, but no sooner.** With the same room, an order only moves the wait from some users to others.
 
 ### After a start
 

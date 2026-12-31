@@ -249,7 +249,7 @@ Set `DYN_SESSION_SCHEDULER_LOG_DIR` to a directory before the frontend starts. T
 | `scheduler.price.jsonl` | Dispatched turn | The prefill time each turn was priced at, and its cached tokens |
 | `scheduler.decode.jsonl` | Change of a decode rank's running-request limit, or its turns passing the limit | Decode workers that hold more turns than the engine runs |
 | `scheduler.stats.jsonl` | Report, plus a final line | Fire counts per check and counters |
-| `scheduler.refuse.jsonl` | New family refused early (`no_capacity`) | See who was refused and why: `rules` is `forecast`, `returning_wait` or both, with the forecast (`n`, `seats`, `rate_per_s`, `projected_wait_s`, `limit_s`) and `returning_waited_s` |
+| `scheduler.refuse.jsonl` | New family refused early (`no_capacity`) | See who was refused and why: `rules` is `forecast`, `returning_wait` or both, with the forecast (`n`, `seats`, `rate_per_s`, `projected_wait_s`, `limit_s`), `ahead_at_door` (families refused before it that still try) and `returning_waited_s` |
 
 The files are buffered and flushed at every sweep. Do not delete them during a run. **They grow fast on a busy system:** in 75 live minutes of case A, `scheduler.hold.jsonl` alone reached 559 MB. Watch the size of the volume on long runs, or leave the logs off.
 
