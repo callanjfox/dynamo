@@ -78,6 +78,8 @@ pub enum HoldReason {
         need: u64,
         hot_share: u64,
     },
+    /// Its family already runs a turn, and decode holds a waiting family of a higher tier.
+    HigherTier { waiting: String },
     /// The turns in flight are at the decode workers' cap ([`DecodeRoom`]).
     DecodeCap(DecodeRoom),
 }
@@ -150,6 +152,7 @@ impl HoldReason {
             Self::PrefillRate { .. } => "prefill_rho",
             Self::ProtectCap { .. } => "protect_cap",
             Self::FamilyCap { .. } => "family_cap",
+            Self::HigherTier { .. } => "higher_tier",
             Self::DecodeCap(_) => "decode_cap",
         }
     }

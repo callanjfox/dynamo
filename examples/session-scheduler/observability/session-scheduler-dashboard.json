@@ -1699,6 +1699,25 @@
           {
             "matcher": {
               "id": "byName",
+              "options": "higher_tier"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "behind a higher tier"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c58af9"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
               "options": "all held"
             },
             "properties": [
@@ -1879,6 +1898,25 @@
                 "value": {
                   "mode": "fixed",
                   "fixedColor": "#9887ef"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "higher_tier"
+            },
+            "properties": [
+              {
+                "id": "displayName",
+                "value": "behind a higher tier"
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#c58af9"
                 }
               }
             ]

@@ -21,7 +21,7 @@ use crate::fairness::{RotateWhy, StopBy};
 
 /// The reasons a waiting session is held, by [`crate::admission::HoldReason::name`]. `decode_cap`
 /// is not one: it holds a turn, not a session, and is counted in [`Counters::decode_cap_holds`].
-pub const HOLD_REASONS: [&str; 8] = [
+pub const HOLD_REASONS: [&str; 9] = [
     "behind_earlier",
     "kv_budget",
     "ttft",
@@ -30,16 +30,19 @@ pub const HOLD_REASONS: [&str; 8] = [
     "prefill_rho",
     "protect_cap",
     "family_cap",
+    "higher_tier",
 ];
 
 /// The reasons the gate holds a turn of a family that has a seat: the decode cap by the limit that
-/// binds ([`crate::admission::DecodeCapBound::key`]), KV room, and the family's share of turns.
-pub const TURN_HOLD_REASONS: [&str; 5] = [
+/// binds ([`crate::admission::DecodeCapBound::key`]), KV room, the family's share of turns, and a
+/// waiting family of a higher tier.
+pub const TURN_HOLD_REASONS: [&str; 6] = [
     "max_num_seqs",
     "forecast",
     "prefill",
     "kv_budget",
     "family_cap",
+    "higher_tier",
 ];
 
 /// One hold reason's counts.
@@ -428,6 +431,12 @@ impl Stats {
                 true,
                 self.held("family_cap"),
                 "new family_cap holds",
+            ),
+            knob(
+                "fairness order (higher_tier)",
+                true,
+                self.held("higher_tier"),
+                "new higher_tier holds",
             ),
             knob(
                 "fairness.family.least_served_first",

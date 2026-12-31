@@ -494,6 +494,116 @@ async fn a_family_about_to_pass_its_limit_may_use_the_decode_headroom() {
     assert_eq!(goes(&r), [true, true, false, false]);
 }
 
+/// Decode at its limit: 24 silver families run a turn each. Silver has no family cap.
+async fn decode_full_of_silver(c: impl FnOnce(&mut SessionSchedulerConfig)) -> Router {
+    let mut config = cycle_config(24);
+    let silver = config.admission.tenant_tiers.get_mut("silver").unwrap();
+    silver.family_cap = Some(false);
+    c(&mut config);
+    let mut r = Router::new(config, Vec::new());
+    for i in 0..25 {
+        seat_done(
+            &mut r.s,
+            r.gate.as_ref(),
+            &format!("f{i}"),
+            "silver",
+            CONTEXT,
+        )
+        .await;
+    }
+    for i in 0..24 {
+        let (turn, x) = (format!("f{i}-2"), ctx(&format!("f{i}"), "silver", false));
+        offer(&mut r.s, &turn, &x, CONTEXT);
+        assert_eq!(r.gate.check(&head(&turn, &x)), go());
+        r.gate.dispatched(&head(&turn, &x), None);
+    }
+    r
+}
+
+/// Decode holds a new gold family. Silver's sub-agents pass no decode check: they would take every
+/// place that comes free, so they wait until gold has its seat.
+#[tokio::test(start_paused = true)]
+async fn a_lower_tiers_further_turns_wait_while_decode_holds_a_higher_tiers_family() {
+    let mut r = decode_full_of_silver(|_| ()).await;
+    let a = sub("f0:a", "f0", "silver");
+    offer(&mut r.s, "a1", &a, CONTEXT);
+    assert_eq!(r.gate.check(&head("a1", &a)), go(), "no higher tier waits");
+    r.gate.dispatched(&head("a1", &a), None);
+
+    let g = ctx("g", "gold", false);
+    offer(&mut r.s, "g1", &g, CONTEXT);
+    assert!(is_hold(r.gate.check(&head("g1", &g))));
+    let b = sub("f1:b", "f1", "silver");
+    offer(&mut r.s, "b1", &b, CONTEXT);
+    assert!(is_hold(r.gate.check(&head("b1", &b))), "a new member");
+    offer(&mut r.s, "a2", &a, CONTEXT);
+    finish(&mut r.s, "a1", CONTEXT).await;
+    assert!(is_hold(r.gate.check(&head("a2", &a))), "a member back");
+    assert_eq!(r.s.stats().holds["higher_tier"].held, 2);
+    let f = ctx("f24", "silver", false);
+    offer(&mut r.s, "f24-2", &f, CONTEXT);
+    assert_eq!(r.gate.check(&head("f24-2", &f)), go(), "its only turn");
+
+    // Places come free: gold gets one, and then silver's sub-agents go on.
+    for i in 0..4 {
+        finish(&mut r.s, &format!("f{}-2", i + 10), CONTEXT).await;
+    }
+    assert!(is_hold(r.gate.check(&head("b1", &b))), "gold first");
+    assert_eq!(r.gate.check(&head("g1", &g)), go());
+    r.gate.dispatched(&head("g1", &g), None);
+    assert_eq!(r.gate.check(&head("b1", &b)), go());
+    assert_eq!(r.gate.check(&head("a2", &a)), go());
+}
+
+/// A gold family that waits all the time slows silver's further turns, and does not stop them.
+#[tokio::test(start_paused = true)]
+async fn a_higher_tier_that_always_waits_does_not_stop_the_tiers_below_it() {
+    let mut r = decode_full_of_silver(|_| ()).await;
+    let g = ctx("g", "gold", false);
+    offer(&mut r.s, "g1", &g, CONTEXT);
+    let a = sub("f0:a", "f0", "silver");
+    for n in 0..5 {
+        let turn = format!("a{n}");
+        offer(&mut r.s, &turn, &a, CONTEXT);
+        assert!(is_hold(r.gate.check(&head("g1", &g))));
+        let DispatchDecision::Hold { until } = r.gate.check(&head(&turn, &a)) else {
+            panic!("turn {n} went ahead of gold");
+        };
+        let ten_s = Instant::now() + Duration::from_secs(10);
+        assert_eq!(until, Some(ten_s), "the router asks again at the bound");
+        pass(&r.s, 9).await;
+        assert!(is_hold(r.gate.check(&head(&turn, &a))));
+        pass(&r.s, 1).await;
+        assert_eq!(r.gate.check(&head(&turn, &a)), go());
+        r.gate.dispatched(&head(&turn, &a), None);
+        finish(&mut r.s, &turn, CONTEXT).await;
+    }
+}
+
+/// The policy's order decides, not the names: with silver above gold, gold waits for nobody's turns.
+/// And a family that is not held by decode, or has gone, holds nobody.
+#[tokio::test(start_paused = true)]
+async fn only_a_higher_tiers_family_that_decode_holds_now_goes_first() {
+    let order = |c: &mut SessionSchedulerConfig| {
+        c.admission.fairness.tier_order = ["silver", "gold", "bronze"].map(str::to_owned).to_vec();
+    };
+    let mut r = decode_full_of_silver(order).await;
+    let g = ctx("g", "gold", false);
+    offer(&mut r.s, "g1", &g, CONTEXT);
+    assert!(is_hold(r.gate.check(&head("g1", &g))));
+    let a = sub("f0:a", "f0", "silver");
+    offer(&mut r.s, "a1", &a, CONTEXT);
+    assert_eq!(r.gate.check(&head("a1", &a)), go());
+
+    let mut r = decode_full_of_silver(|_| ()).await;
+    offer(&mut r.s, "g1", &g, CONTEXT);
+    assert!(is_hold(r.gate.check(&head("g1", &g))));
+    offer(&mut r.s, "a1", &a, CONTEXT);
+    assert!(is_hold(r.gate.check(&head("a1", &a))));
+    refuse(&mut r.s, "g1").await;
+    assert_eq!(r.gate.check(&head("a1", &a)), go(), "gold is away");
+}
+
 /// `a` left 20 minutes ago; its last turn said it would pause 45 s. `b` paused a second ago. The
 /// waiter gets the seat of `a`: nobody misses it.
 #[tokio::test(start_paused = true)]

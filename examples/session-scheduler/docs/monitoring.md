@@ -73,7 +73,7 @@ Every name starts with `dynamo_component_router_plugin_session_scheduler_`, left
 | `starved_families` | gauge | `tier` | Waiters past their tier's wait limit now |
 | `never_served_families` | gauge | `tier` | Families with a refused turn and no served turn since start |
 | `held_sessions` | gauge | `tier`, `reason` | Waiting sessions by their latest hold reason |
-| `held_turns` | gauge | `tier`, `policy_class`, `reason` | Turns of families with a seat that the gate holds now: `forecast` and `max_num_seqs` (no free decode slot, by the scheduler's or the engines' limit), `prefill` (its prompt would make a turn of a tier with a goal late), `kv_budget`, `family_cap` |
+| `held_turns` | gauge | `tier`, `policy_class`, `reason` | Turns of families with a seat that the gate holds now: `forecast` and `max_num_seqs` (no free decode slot, by the scheduler's or the engines' limit), `prefill` (its prompt would make a turn of a tier with a goal late), `kv_budget`, `family_cap`, `higher_tier` |
 | `kv_booked_tokens` | gauge | `tier`, `state` | TOTAL KV booked by `seated` families. A paused family books nothing. |
 | `wait_limit_seconds` | gauge | `tier` | The tier's wait limit from the policy |
 | `unfinished_turns` | gauge | `tier`, `policy_class`, `state` | Turns with no first token yet: `on_time` or `late` |
@@ -267,6 +267,7 @@ Each `scheduler.hold.jsonl` line has `t`, `session`, `tenant`, `tier`, `class`, 
 | `prefill_rho` | Prefill use over the last 2 minutes is over the class's `rate_thresholds` | Less prefill work |
 | `protect_cap` | Its `protect` tier is at its own seat cap | A seat of its tier freeing, the cap rising |
 | `family_cap` | The pool is full and its family already runs its share of turns | The family's turns finishing |
+| `higher_tier` | Its family already runs a turn, and a family of a higher tier waits for a seat because decode is full. At most 10 s, or 120 s in a tier without a goal | The higher tier's family getting its seat, the family's turns finishing |
 
 Turns of a tier without a goal are also held while no decode worker has a free slot, or while their prompt would make a turn of a tier with a goal late (at most for their own tier's `max_wait_s`). That hold is not in this file. The stats line counts it as `decode_cap_holds`. If the session has a seat, `held_turns` counts its turn now, with the limit that holds it as the reason. With `DYN_LOG=info,session_scheduler=debug` the frontend log also says `decode cap holding` and `decode cap released`. Under load that is many lines a second.
 

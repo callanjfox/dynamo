@@ -385,6 +385,9 @@ pub struct State {
     /// waiter may not be asked again before its due time. Written by the gate check, which reads
     /// `&self`.
     seat_needs: RefCell<BTreeMap<String, crate::admission::SeatNeed>>,
+    /// Per tier, the family at the front of its line when decode was what held it at the last
+    /// gate verdict on that front. Written with `seat_needs`.
+    decode_waits: RefCell<BTreeMap<String, String>>,
     /// The prefill work let go per tier (index: shed rank), for protect sizing.
     tier_meter: PrefillMeter,
     /// Each `protect` tier's own seat cap ([`fairness::ProtectCap`]), stepped with the capacity
@@ -501,6 +504,7 @@ impl State {
             seated_at_risk: Vec::new(),
             returning_turns: BTreeMap::new(),
             seat_needs: RefCell::new(BTreeMap::new()),
+            decode_waits: RefCell::new(BTreeMap::new()),
             tier_meter: PrefillMeter::default(),
             protect: config
                 .admission

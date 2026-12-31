@@ -18,11 +18,11 @@ use crate::rotation::BACKLOG_WAIT_S;
 use crate::session::{SeatState, Session};
 use crate::steering::STEP_S;
 
-/// A seated turn with no attainment target whose KV does not fit the HOT budget waits at most
-/// this long from its arrival, then goes.
+/// A turn of a family with a seat waits at most this long from its arrival for the HOT budget or for
+/// a waiting family of a higher tier, then goes: this long in a tier without an attainment target.
 const SEATED_HOLD: Duration = Duration::from_secs(120);
 
-/// The same in a tier that has a target for another class.
+/// The same in a tier that has a target. For the HOT budget, only a turn of another class waits.
 const SEATED_HOLD_PROMISED_TIER: Duration = Duration::from_secs(10);
 
 /// [`HoldReason::BehindEarlier`]'s name in the counters and the decision log.
@@ -154,12 +154,14 @@ impl State {
         stats.verdict(&s.id, &s.tier, name);
         // Only a waiter's verdict: a seated family's turn says nothing about the line.
         if s.is_top() && s.is_waiting() {
-            self.note_seat_need(&s.tier, verdict);
+            self.note_seat_need(s, verdict);
         }
     }
 
-    /// Keep what the front of `tier`'s line is held by. A waiter behind another is not the front.
-    fn note_seat_need(&self, tier: &str, verdict: &Result<(), HoldReason>) {
+    /// Keep what holds `front`, the front of its tier's line. A waiter behind another is not the
+    /// front.
+    fn note_seat_need(&self, front: &Session, verdict: &Result<(), HoldReason>) {
+        let tier = front.tier.as_str();
         let need = match verdict {
             Err(HoldReason::BehindEarlier { .. }) => return,
             Err(hold) => hold.seat_need(),
@@ -169,6 +171,54 @@ impl State {
         let mut needs = self.seat_needs.borrow_mut();
         if needs.get(tier) != Some(&need) {
             needs.insert(tier.to_owned(), need);
+        }
+        let mut waits = self.decode_waits.borrow_mut();
+        if !matches!(verdict, Err(HoldReason::Decode { .. })) {
+            waits.remove(tier);
+        } else if waits.get(tier) != Some(&front.id) {
+            waits.insert(tier.to_owned(), front.id.clone());
+        }
+    }
+
+    /// The highest tier above `tier` in `tier_order` with a family that waits for a seat now and
+    /// that decode holds.
+    fn decode_waits_above(&self, tier: &str) -> Option<String> {
+        let rank = self.config.shed_rank(tier);
+        let waits = self.decode_waits.borrow();
+        let above = waits.iter().filter(|(tier, front)| {
+            let there = |s: &Session| s.is_waiting() && !s.away;
+            self.config.shed_rank(tier) > rank && self.table.get(front).is_some_and(there)
+        });
+        above
+            .map(|(tier, _)| tier)
+            .max_by_key(|tier| self.config.shed_rank(tier))
+            .cloned()
+    }
+
+    /// How long a turn of a family of `tier` with a seat may be held, from its arrival.
+    fn seated_hold(&self, tier: &str) -> Duration {
+        if self.config.is_promised_tier(tier) {
+            SEATED_HOLD_PROMISED_TIER
+        } else {
+            SEATED_HOLD
+        }
+    }
+
+    /// May `s`'s turn go beside the turns its family already runs? Within the family's share
+    /// ([`SeatInputs::family_check`]), and not while decode holds a waiting family of a higher tier:
+    /// these turns pass no decode check, so they would take each place that comes free there. A
+    /// family with nothing in flight always passes, and no turn is held past [`Self::seated_hold`],
+    /// so a higher tier that waits all the time slows the tiers below it and never stops them.
+    fn family_turn_check(&self, s: &Session, turn: &Turn, now: Instant) -> Result<(), HoldReason> {
+        self.seat_inputs(now).family_check(s)?;
+        if self.table.family_load(&self.table.root_of(s).id).in_flight == 0
+            || now >= turn.ingress + self.seated_hold(&s.tier)
+        {
+            return Ok(());
+        }
+        match self.decode_waits_above(&s.tier) {
+            Some(waiting) => Err(HoldReason::HigherTier { waiting }),
+            None => Ok(()),
         }
     }
 
@@ -536,7 +586,7 @@ impl State {
         let verdict = if seated_rule {
             let v = inputs
                 .rider_fit_total(s)
-                .and_then(|()| inputs.family_check(s));
+                .and_then(|()| self.family_turn_check(s, turn, now));
             if v.is_ok() {
                 // Held on HOT, the turn keeps its last verdict until it goes (as a seated
                 // turn's HOT hold, counted in `seated_turn_holds`).
@@ -548,7 +598,9 @@ impl State {
             self.count_verdict(s, &v, now);
             v
         } else if has_seat {
-            let v = inputs.rider_fit(s, 0).and_then(|()| inputs.family_check(s));
+            let v = inputs
+                .rider_fit(s, 0)
+                .and_then(|()| self.family_turn_check(s, turn, now));
             self.count_verdict(s, &v, now);
             v
         } else {
@@ -562,7 +614,7 @@ impl State {
                 .and_then(|()| inputs.family_check(s));
             // The family waits as one: what holds this member keeps its root waiting too.
             if root.is_waiting() {
-                self.note_seat_need(&root.tier, &v);
+                self.note_seat_need(root, &v);
             }
             v
         };
@@ -573,12 +625,13 @@ impl State {
                 if has_seat {
                     turn.held_by.set(Some(hold.name()));
                 }
-                DispatchDecision::Hold {
-                    until: Some(
-                        turn.due_at
-                            .unwrap_or_else(|| now + Duration::from_secs_f64(STEP_S)),
-                    ),
+                let mut until = turn
+                    .due_at
+                    .unwrap_or_else(|| now + Duration::from_secs_f64(STEP_S));
+                if matches!(hold, HoldReason::HigherTier { .. }) {
+                    until = until.min(turn.ingress + self.seated_hold(&s.tier));
                 }
+                DispatchDecision::Hold { until: Some(until) }
             }
         }
     }
@@ -589,20 +642,23 @@ impl State {
     /// hold over an 8 s TTFT would make every full hold a miss.
     ///
     /// A turn of a family already running a turn goes only within the family's share
-    /// ([`SeatInputs::family_check`]), unless its tier has no family cap; held, it
+    /// ([`SeatInputs::family_check`]), unless its tier has no family cap, and not ahead of a higher
+    /// tier's family that decode holds ([`Self::family_turn_check`]). Held, it
     /// is asked again at the next notify (a family turn finishing) or after [`STEP_S`],
     /// and is never refused (a seated session's turn has no due time).
     fn seated_turn(&self, s: &Session, turn: &Turn, now: Instant) -> DispatchDecision {
-        let family = self.seat_inputs(now).family_check(s);
+        let family = self.family_turn_check(s, turn, now);
         if let Err(hold) = &family {
             turn.held_by.set(Some(hold.name()));
             self.count_verdict(s, &family, now);
             self.log_verdict(s, now, &family);
-            return DispatchDecision::Hold {
-                until: Some(now + Duration::from_secs_f64(STEP_S)),
-            };
+            let mut until = now + Duration::from_secs_f64(STEP_S);
+            if matches!(hold, HoldReason::HigherTier { .. }) {
+                until = until.min(turn.ingress + self.seated_hold(&s.tier));
+            }
+            return DispatchDecision::Hold { until: Some(until) };
         }
-        // Close a family_cap hold in the counters and the decision log (a no-op otherwise).
+        // Close such a hold in the counters and the decision log (a no-op otherwise).
         self.count_verdict(s, &family, now);
         self.log_verdict(s, now, &family);
         self.seated_hot_hold(s, turn, now)
@@ -617,12 +673,7 @@ impl State {
         if s.in_flight > 0 || self.config.target(&s.tier, &s.class).is_some() {
             return go;
         }
-        let hold = if self.config.is_promised_tier(&s.tier) {
-            SEATED_HOLD_PROMISED_TIER
-        } else {
-            SEATED_HOLD
-        };
-        let until = turn.ingress + hold;
+        let until = turn.ingress + self.seated_hold(&s.tier);
         if now >= until {
             return go;
         }
