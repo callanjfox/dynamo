@@ -73,7 +73,7 @@ The forecast wait of one more family is `(N + 1 - S) / R`. It is an average, and
 
 A new family is let in while the corrected forecast is at most `admit_below` x `max_wait_s`, by default 90% of the limit.
 
-The rule acts only when it is needed. Until families have been waiting for a while (5 minutes, or half the limit when that is shorter), every family is let in. A free seat with nobody in line is always given.
+The rule acts only when it is needed. Until families have been waiting for a while (5 minutes, or half the limit when that is shorter), every family is let in. A free seat with nobody in line is always given, to one of the first eight families refused if there are any.
 
 #### Families already waiting come first
 
