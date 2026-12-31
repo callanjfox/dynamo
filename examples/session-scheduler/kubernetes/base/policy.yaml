@@ -35,6 +35,9 @@ request_classifier:
       gold:   {on_time: 0.9, when_full: protect, max_wait_s: 180}
       silver: {on_time: 0.7, when_full: cycle, max_wait_s: 180}
       bronze: {class: best_effort, when_full: share, max_wait_s: 3600}
+    advanced:
+      # A silver family's sub-agents run at once, also when decode is full. So they are on time more often.
+      tiers: {silver: {family_cap: false}}
 
     # --- Engine and cache facts ---------------------------------------------------------------
     # TODO: read these from the workers and from Mooncake. Until then, set them by hand.
