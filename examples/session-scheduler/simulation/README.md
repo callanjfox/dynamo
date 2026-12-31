@@ -66,7 +66,7 @@ Each cell writes:
 | `scheduler/` | Session scheduler only. Its logs: who got or lost a seat, and who was refused |
 | `duru-calibration.json` | Duru only. The step times it was given |
 | `report.json` | The rest of the replay's report. It is written last, so a cell that has one is finished |
-| `run.log` | The cell's output |
+| `run.log` | The cell's output. With `--cell`, it goes to the terminal instead |
 
 If a cell stops before it is finished, the next try keeps the old logs as `scheduler.unfinished-<n>`.
 
