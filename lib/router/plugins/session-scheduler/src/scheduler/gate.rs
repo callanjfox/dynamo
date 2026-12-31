@@ -276,15 +276,18 @@ impl State {
     pub fn seat_verdict(&self, s: &Session, now: Instant) -> Result<(), HoldReason> {
         fairness::order_check(&self.config, &self.table, &self.protect_caps, now, s)?;
         self.seat_inputs(now)
-            .seat_check_when(s, self.is_due(s, now))
+            .seat_check_when(s, self.may_use_headroom(s, now))
     }
 
-    /// Whether `s`, of a tier with a goal, has waited so long that the next moment without a seat
-    /// breaks its wait limit: the share of it that the pace of rotation aims for.
-    fn is_due(&self, s: &Session, now: Instant) -> bool {
+    /// Whether waiting session `s`, of a tier with a goal, may be seated into the decode headroom:
+    /// at once in the highest tier, which waits for no tier below it, and in the others when the
+    /// next moment without a seat breaks its wait limit (the share of it that the pace of rotation
+    /// aims for).
+    fn may_use_headroom(&self, s: &Session, now: Instant) -> bool {
         let waited = now.saturating_duration_since(s.order_at());
         self.config.is_promised_tier(&s.tier)
-            && waited >= self.config.wait_limit(&s.tier).mul_f64(fairness::PACE_AIM)
+            && (self.config.is_highest_tier(&s.tier)
+                || waited >= self.config.wait_limit(&s.tier).mul_f64(fairness::PACE_AIM))
     }
 
     /// The gate's answer for queue head `request_id` of session `session` (the request's

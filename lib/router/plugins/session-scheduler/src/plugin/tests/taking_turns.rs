@@ -494,14 +494,15 @@ async fn a_family_about_to_pass_its_limit_may_use_the_decode_headroom() {
     assert_eq!(goes(&r), [true, true, false, false]);
 }
 
-/// Decode at its limit: 24 silver families run a turn each. Silver has no family cap.
+/// Decode over its limit: 28 silver families run a turn each, and one is idle. Silver has no family
+/// cap. A new family of the highest tier is held too: with it, more than 26 turns miss the target.
 async fn decode_full_of_silver(c: impl FnOnce(&mut SessionSchedulerConfig)) -> Router {
     let mut config = cycle_config(24);
     let silver = config.admission.tenant_tiers.get_mut("silver").unwrap();
     silver.family_cap = Some(false);
     c(&mut config);
     let mut r = Router::new(config, Vec::new());
-    for i in 0..25 {
+    for i in 0..29 {
         seat_done(
             &mut r.s,
             r.gate.as_ref(),
@@ -511,7 +512,7 @@ async fn decode_full_of_silver(c: impl FnOnce(&mut SessionSchedulerConfig)) -> R
         )
         .await;
     }
-    for i in 0..24 {
+    for i in 0..28 {
         let (turn, x) = (format!("f{i}-2"), ctx(&format!("f{i}"), "silver", false));
         offer(&mut r.s, &turn, &x, CONTEXT);
         assert_eq!(r.gate.check(&head(&turn, &x)), go());
@@ -540,9 +541,9 @@ async fn a_lower_tiers_further_turns_wait_while_decode_holds_a_higher_tiers_fami
     finish(&mut r.s, "a1", CONTEXT).await;
     assert!(is_hold(r.gate.check(&head("a2", &a))), "a member back");
     assert_eq!(r.s.stats().holds["higher_tier"].held, 2);
-    let f = ctx("f24", "silver", false);
-    offer(&mut r.s, "f24-2", &f, CONTEXT);
-    assert_eq!(r.gate.check(&head("f24-2", &f)), go(), "its only turn");
+    let f = ctx("f28", "silver", false);
+    offer(&mut r.s, "f28-2", &f, CONTEXT);
+    assert_eq!(r.gate.check(&head("f28-2", &f)), go(), "its only turn");
 
     // Places come free: gold gets one, and then silver's sub-agents go on.
     for i in 0..4 {
@@ -553,6 +554,40 @@ async fn a_lower_tiers_further_turns_wait_while_decode_holds_a_higher_tiers_fami
     r.gate.dispatched(&head("g1", &g), None);
     assert_eq!(r.gate.check(&head("b1", &b)), go());
     assert_eq!(r.gate.check(&head("a2", &a)), go());
+}
+
+/// Decode is at its limit: 24 turns, 36 ms a token against a target of 40. A new family of the highest
+/// tier is seated all the same, at once, up to the target itself: 26 turns. A family of a tier below it
+/// waits. The policy's order says which tier is the highest.
+#[tokio::test(start_paused = true)]
+async fn a_new_family_of_the_highest_tier_uses_the_decode_headroom_at_once() {
+    for order in [["gold", "silver", "bronze"], ["silver", "gold", "bronze"]] {
+        let mut config = cycle_config(24);
+        config.admission.fairness.tier_order = order.map(str::to_owned).to_vec();
+        let mut r = Router::new(config, Vec::new());
+        for i in 0..24 {
+            let (id, turn) = (format!("f{i}"), format!("f{i}-2"));
+            seat_done(&mut r.s, r.gate.as_ref(), &id, "silver", CONTEXT).await;
+            let x = ctx(&id, "silver", false);
+            offer(&mut r.s, &turn, &x, CONTEXT);
+            r.gate.dispatched(&head(&turn, &x), None);
+        }
+        // Few of the seats run a turn on average, so the live cap has room.
+        r.s.inner().state.lock().set_duty_for_test("standard", 0.1);
+        let mut goes = |id: &str, tier: &str| {
+            let (turn, x) = (format!("{id}-1"), ctx(id, tier, false));
+            offer(&mut r.s, &turn, &x, CONTEXT);
+            let went = r.gate.check(&head(&turn, &x)) == go();
+            if went {
+                r.gate.dispatched(&head(&turn, &x), None);
+            }
+            went
+        };
+        assert!(!goes("below", order[1]), "{} waits", order[1]);
+        assert!(goes("a", order[0]), "{} goes at once", order[0]);
+        assert!(goes("b", order[0]));
+        assert!(!goes("c", order[0]), "not past the target");
+    }
 }
 
 /// A gold family that waits all the time slows silver's further turns, and does not stop them.

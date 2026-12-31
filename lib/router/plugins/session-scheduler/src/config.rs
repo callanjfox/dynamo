@@ -700,6 +700,12 @@ impl SessionSchedulerConfig {
             .unwrap_or(0)
     }
 
+    /// Whether `tier` is the first of `tier_order`, with another tier below it.
+    pub fn is_highest_tier(&self, tier: &str) -> bool {
+        let order = &self.admission.fairness.tier_order;
+        order.len() > 1 && order[0] == tier
+    }
+
     /// Whether `tier` is exempt from the caps that hold a lower tier: the live cap and the prefill
     /// rate rule (for the family cap see [`Self::family_capped`]). A `protect` tier is, since its
     /// own seat cap bounds it. An exempt tier is never held for its place behind a lower, non-exempt

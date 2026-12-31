@@ -99,7 +99,7 @@ The order is strict: a lower tier of a class gets its `floor_seats`, and what th
 | `behind_earlier` | A waiter ahead of it in the order still waits | |
 | `kv_budget` | Its next turn does not fit HOT, or its context does not fit TOTAL | |
 | `ttft` | Its forecast first token is over 1.2 x the target | A turn that misses its target even on an idle pool |
-| `decode` | The decode step with it added is over `decode_headroom` x the tightest promised ITL | A family of a tier with a goal that has waited 90 % of its `max_wait_s`, while the step stays within the ITL itself and the engines have a free slot |
+| `decode` | The decode step with it added is over `decode_headroom` x the tightest promised ITL | While the step stays within the ITL itself and the engines have a free slot: a family of the highest tier in `tier_order` (when it has a goal and there is a tier below it), at once, and one of another tier with a goal once it has waited 90 % of its `max_wait_s` |
 | `livecap` | The turns it would add, at its class's measured duty, are more than decode runs on time | `protect` tiers, a tier under its floor, filler that is limited by turn |
 | `prefill_rho` | Prefill use of the last 120 s is over the class's `rate_thresholds` | `protect` tiers, a tier under its floor |
 | `protect_cap` | A `protect` tier is at its own seat cap | A tier under its floor |
@@ -363,6 +363,7 @@ Run them with `cargo test -p dynamo-session-scheduler`.
 | A family holds one seat | `an_arriving_parent_adopts_its_orphan_family_with_one_seat` |
 | A family's seat outlives its parent | `a_sub_agent_right_after_its_parents_last_request_goes_on_with_the_seat`, `a_member_without_a_seat_goes_on_with_its_parents`, `a_seat_goes_on_through_members_that_end_one_after_another` |
 | A family that is done, or goes quiet, loses its seat | `a_family_that_is_done_does_not_get_its_seat_back_later`, `a_sub_agent_that_goes_quiet_loses_the_seat_it_took_over` |
+| The highest tier's new family does not wait for the decode headroom, a lower tier's does | `a_new_family_of_the_highest_tier_uses_the_decode_headroom_at_once` |
 | While decode holds a higher tier's family, lower tiers' further turns wait, but not for ever | `a_lower_tiers_further_turns_wait_while_decode_holds_a_higher_tiers_family`, `a_higher_tier_that_always_waits_does_not_stop_the_tiers_below_it`, `only_a_higher_tiers_family_that_decode_holds_now_goes_first` |
 | A seated turn with a goal is not held on HOT, unless its family runs another one (`family_cap`) | `a_promised_tiers_seated_turn_is_never_held_on_hot` |
 | A client's hints cost other sessions no more than one long context | `the_largest_hint_takes_no_other_session_its_seat_or_its_place`, `the_largest_hint_counts_as_one_context_in_the_tier_cap` |
