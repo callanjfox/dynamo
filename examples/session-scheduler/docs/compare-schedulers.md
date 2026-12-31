@@ -125,7 +125,7 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Session scheduler, told 2 s / 20 ms | .986 / .988 | .986 / .987 | 1.000 / 1.000 | 17.4 / 17.4 | 25.8 / 25.7 | .154 / .103 | 2 / 3 |
+| Session scheduler, told 2 s / 20 ms | .982 / .985 | .985 / .984 | 1.000 / 1.000 | 17.4 / 17.4 | 25.9 / 25.7 | .160 / .106 | 2 / 4 |
 | Session scheduler, told 8 s / 40 ms | .498 / .384 | .461 / .432 | .993 / .998 | 20.2 / 20.4 | 27.3 / 27.4 | .308 / .330 | 141 / 108 |
 | ThunderAgent, default | .606 / .598 | .543 / .581 | .570 / .633 | 15.5 / 15.5 | 20.7 / 20.2 | .669 / .630 | 1 / 0 |
 | ThunderAgent, light idle, 0.01 | .000 / .000 | .000 / .000 | .512 / .643 | 26.4 / 26.5 | 29.1 / 28.9 | .209 / .006 | 3 / 3 |
@@ -141,7 +141,7 @@ The last column counts users who had no answer when the run ended, over the whol
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered (came in minutes 15 to 75) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Session scheduler, told 2 s / 20 ms | .993 / .994 | .806 / .773 | .856 / .800 | 18.0 / 17.9 | 23.4 / 23.4 | .185 / .229 | 223 / 215 (29 / 23) |
+| Session scheduler, told 2 s / 20 ms | .991 / .989 | .851 / .807 | .857 / .815 | 18.0 / 18.0 | 23.5 / 23.4 | .216 / .198 | 229 / 282 (14 / 49) |
 | Session scheduler, told 8 s / 40 ms | .034 / .039 | .025 / .032 | .995 / .989 | 24.5 / 25.2 | 27.5 / 28.0 | .027 / .063 | 1 / 4 (0 / 0) |
 | ThunderAgent, default | .631 / .656 | .656 / .680 | .660 / .686 | 14.8 / 15.3 | 19.3 / 20.3 | .585 / .591 | 1 / 2 (0 / 0) |
 | ThunderAgent, light idle, 0.01 | .001 / .000 | .000 / .000 | .998 / .996 | 25.3 / 26.6 | 28.0 / 28.6 | .000 / .000 | 1 / 3 (0 / 0) |
@@ -149,14 +149,14 @@ The last column counts users who had no answer when the run ended, over the whol
 | Duru, 0.5, the file in this example | .632 / .538 | .645 / .556 | .712 / .618 | 15.6 / 15.1 | 20.0 / 19.5 | .314 / .298 | 3 / 18 (0 / 0) |
 | Duru, light idle, 0.01 | .001 / .000 | .000 / .000 | .996 / .983 | 25.4 / 26.6 | 28.0 / 28.7 | .000 / .000 | 3 / 7 (0 / 0) |
 
-The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Most of the 223 and 215 users that the session scheduler told 2 s / 20 ms never answered came after minute 75: 187 and 185. It refused 220 and 209 of them with a 429. The other schedulers refuse nobody, so their users wait instead.
+The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Most of the 229 and 282 users that the session scheduler told 2 s / 20 ms never answered came after minute 75: 207 and 224. It refused 227 and 277 of them with a 429. The other schedulers refuse nobody, so their users wait instead.
 
 - **At 8 s / 40 ms the light settings do well in case B, and so does the session scheduler when it is told to aim there.** The light settings give the most output in both cases, and in case B none of their users waited 10 minutes. They beat the session scheduler's 2 s / 20 ms run at that looser target. Told 8 s / 40 ms, the session scheduler is level with them: it gets .995 / .989 of silver there, against .998 / .996 for ThunderAgent and .996 / .983 for Duru. In case A it is ahead: .993 / .998, against .512 / .643 and .535 / .634.
 - **At 2 s / 20 ms the light settings miss almost every turn**, because they run at about 26 ms per token.
 - **Whose settings these are.** We chose the light settings, Duru's 0.5 and its threshold of 16 after we had seen results. We tuned the session scheduler on these cases. Neither other team has reviewed our settings.
 - **Rows.** `*-8s-40ms` tells the session scheduler 8 s / 40 ms, and `*-duru-defaults` gives Duru its default weight, with our threshold, prefill budget and step times. The suites have no row for the light settings in cases A and B: set `acting_token_weight` to 0.01 in the policy file. Policy classes are not in these tables: in simulation they [do not match a live run yet](#limits-of-the-simulation).
 - **Where the rows come from.** All are our own runs of these cells. The session scheduler's 2 s / 20 ms rows can be checked against [`expected.json`](../simulation/expected.json), which holds its results only. Nothing in the repository confirms its 8 s / 40 ms rows, the rows of ThunderAgent and Duru, or any row of the next section, policy classes included: run the cells to check them.
-- **Builds.** The session scheduler's 2 s / 20 ms rows are from a development build with this version's plugin code. Its 8 s / 40 ms rows here, and its rows in the next section, are from the version before, without the [change for best effort](how-it-works.md#after-a-start). The rows of ThunderAgent and Duru are from that version too, and the change does not touch them. Those of policy classes are from an earlier build. The [corrected simulation](#the-schedulers) changes nothing for a scheduler that asks which prompt tokens are cached, as the session scheduler and policy classes do: on case B with seed 59 the request records of both were the same with it, byte for byte.
+- **Builds.** The session scheduler's 2 s / 20 ms rows are from a development build with this version's plugin code. Its 8 s / 40 ms rows here, and its rows in the next section, are from an older version, without the [changes for best effort](how-it-works.md#after-a-start) and for [tiers that take turns](how-it-works.md#tiers-that-take-turns). The rows of ThunderAgent and Duru are from that older version too, and the changes do not touch them. Those of policy classes are from an earlier build. The [corrected simulation](#the-schedulers) changes nothing for a scheduler that asks which prompt tokens are cached, as the session scheduler and policy classes do: on case B with seed 59 the request records of both were the same with it, byte for byte.
 
 **Live: case B on GPUs, seed 59**
 
@@ -169,11 +169,11 @@ The last column counts the same over the whole run, and in brackets those of the
 | Duru, 0.5, threshold 16 | .559 | .566 | .615 | 14.8 | 19.6 | .279 | 0 (0) |
 
 - **The rows of ThunderAgent and Duru agree with the simulation,** to within .05 on target, 1% of output and 2 points of long waits.
-- **The session scheduler's silver is about .03 lower than simulated,** .743 against .773. Its gold and its output are within about 2%, and the share of users who waited 10 minutes is within 2 points. Many more new silver users were never served than in the simulation: 287 against 23. The live run before this one had silver at .700.
+- **The session scheduler's silver is about .03 lower than simulated with the same version,** .743 against .773. The simulated row above is from a later one. Gold and output are within about 2% of that same-version cell, and the share of users who waited 10 minutes is within 2 points. Many more new silver users were never served than in it: 287 against 23. The live run before this one had silver at .700.
 - **Turns sent, without the turns that waiting users would have sent:** gold and silver were on target for .977 and .912 on the session scheduler, .967 and .968 on ThunderAgent, and .867 and .878 on Duru. So ThunderAgent serves well those it lets run, and makes others wait. The session scheduler refuses some new silver users instead: 287 of 720 were never served.
 - **The live runs last 75 minutes and then finish what is waiting,** so the last column cannot be compared with the two-hour simulated runs.
 - **Each row is one run.** The difference on silver between the session scheduler and ThunderAgent is within what one run can show. The one on gold is not.
-- **The three runs were hours apart, on three builds.** The session scheduler ran on a development build with this version's plugin code, ThunderAgent on an earlier one, and Duru on the version published before this one. ThunderAgent's clock changed after its run, which is not meant to change anything on a live router. ThunderAgent ran without the session affinity of its guide, as in simulation. Policy classes with the same users are in [Live runs on GPUs](how-it-works.md#case-b).
+- **The three runs were hours apart, on three builds.** [Live runs on GPUs](how-it-works.md#live-runs-on-gpus) says which version of the session scheduler ran. ThunderAgent and Duru ran on two earlier builds. ThunderAgent's clock changed after its run, which is not meant to change anything on a live router. ThunderAgent ran without the session affinity of its guide, as in simulation. Policy classes with the same users are in [Live runs on GPUs](how-it-works.md#case-b).
 
 
 ### Agents without tiers

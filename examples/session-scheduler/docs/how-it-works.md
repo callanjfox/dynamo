@@ -145,13 +145,22 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **One frontend replica per model.** Seats and the line are kept in one process and are not shared.
 - **It does not keep an agent on its worker.** Without a shared KV pool, many turns move to a worker that does not hold their prompt. See [Without a shared pool](configuration.md#without-a-shared-pool).
 - **A wait limit holds only while the tier has enough capacity.** For a family that waits to get its seat back, the limit is what rotation aims for. When a protected tier nearly fills the pool, the tier below it loses seats, and its limit becomes a target that waits can pass. The gauge `rotation_bound_broken` is 1 when the forecast says the limit cannot be kept. Treat it as the signal to add capacity.
+- **A limit well above 300 seconds is not kept for everyone.** While decode is full, seats of a `cycle` tier now come free more slowly than a long line needs. Simulated, case B with `bronze` on `share`, seeds 53 and 59, `silver` seats that came more than 10% late in the two hours:
+
+  | `silver`'s `max_wait_s` | Version before | This version | Longest wait, this version |
+  | --- | --- | --- | --- |
+  | 180 | 47 / 182 | 44 / 95 | 264 / 346 s |
+  | 300 | 69 / 0 | 69 / 9 | 376 / 347 s |
+  | 600 | 0 / 0 | 41 / 74 | 733 / 689 s |
+
+  At 600 seconds all of them are users who came in the first 10 minutes. Nothing between 300 and 600 seconds was tested. `silver` met its on-time goal in all of these runs.
 - **Prompts of a tier without a goal can delay the tiers above it.** Once sent to a prefill worker, a turn is not overtaken. In [live case A](#case-a), the prefill workers had been sent more than twice as many new `bronze` tokens in the 2 seconds before a late `gold` turn as before one on time. No setting that we tried fixes this without losing output.
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
 - **It does not yet use how a reply ended.** Dynamo can tell it whether a reply ended in a tool call, but it does not read that. Without pause hints from the client, a family reaches a stopping point only after 64 requests or 120 idle seconds. Our published results are with hints. On two seeds of case B in simulation, turning them off made no clear difference to `gold` or `silver`. Other cases and real clients are not measured. See [Stopping points](client-contract.md#stopping-points).
-- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 24% of the `silver` seats that rotated had lasted less than 120 seconds, and 9% and 7% no more than about 6 seconds. In case B, 8% and 23% had lasted less than 120 seconds. Over 90% of the rotations in these four runs came from the half-limit rule.
+- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 21% and 25% of the `silver` seats that rotated had lasted less than 120 seconds, and 7% in both no more than about 6 seconds. In case B, 2% and 8% had lasted less than 120 seconds. The half-limit rule made 94% and 95% of the rotations with the long stays, and 77% and 85% in case B.
 - **A tier near its own limit crowds out the tier below it.** Size the pool so that the top tier fits with room to spare.
-- **Large families can see late turns in a burst.** When the pool is full, a family runs only its share of turns at once, so a parent that starts many subagents waits for some of them.
+- **Large families can see late turns in a burst, on a tier with the family cap.** When the pool is full, a family of such a tier runs only its share of turns at once, so a parent that starts many subagents waits for some of them. In the example policies `silver` has no family cap (`family_cap: false`) and `gold`, as a `protect` tier, has none either. The price is that a family with many subagents takes more of decode from the others.
 - **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 154 `bronze` families had a seat at a time, and about 20 of their turns ran. Over the whole run, 254 `bronze` families got an answer, and 34 of them later waited 10 minutes or more for another one. In minutes 15 to 75 it was 13 of 249. They also lost their seats often: 350 times, from 168 families, and a typical seat had answered 4 turns by then. 314 of these seats were taken for a waiting `silver` family, although decode and not seats held `silver` back. A new family can also be offered a free decode slot before families that already have a seat. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md).
 - **Engine and cache facts are typed by hand.** The scheduler cannot read the shared pool's size or the prefill engine's step limits yet. Wrong values give wrong forecasts, so state what the engines really run.
 - **The defaults do not adapt to another model or GPU.** They are fixed values in the code. The forecast itself is fitted to your engines while it runs.
@@ -161,19 +170,45 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 
 ### After a start
 
-Earlier versions kept new users of a tier without a goal (`bronze`) out for up to 10 minutes after the frontend started, and then let them in together. Their prompts filled the prefill queues, and turns of the tiers above got their first token late. This version has two changes for it:
+Earlier versions kept new users of a tier without a goal (`bronze`) out for up to 10 minutes after the frontend started, and then let them in together. Their prompts filled the prefill queues, and turns of the tiers above got their first token late. There are two changes for it:
 
 - **Best effort starts at once.** Such a tier gives way while a tier above it runs late. With fewer than 30 judged turns, the scheduler now counts only the lateness that those turns prove, and it reads turns from the start.
 - **A `bronze` turn waits while its prompt would make a `gold` or `silver` turn late.** It waits at most for its own tier's `max_wait_s`.
 
 Live runs on GPUs, seed 59, two prefill and two decode workers, share of turns on target in the first 15 minutes of load, `gold` / `silver`:
 
-| Run | Before the change | This version | Policy classes |
+| Run | Before the changes | After | Policy classes |
 | --- | --- | --- | --- |
 | Case A | .934 / .924 | .968 / .970 | .999 / .991 |
 | Case A with a burst of `silver` users at minute 30 | .852 / .866 | .974 / .961 | 1.000 / .993 |
 
-There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the change. The session scheduler still has more late turns than they do in these minutes.
+There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the changes. The session scheduler still has more late turns than they do in these minutes.
+
+### Tiers that take turns
+
+This version has three changes for `cycle` tiers, in the example `silver`. [Live runs on GPUs](#live-runs-on-gpus) says whether they have run live.
+
+- **A family's subagents run at once.** Before, they waited while decode was full and the family already ran its share. That wait was often close to the whole first-token target. It is a setting, `advanced.tiers.<tier>.family_cap`, and the example policies turn it off for `silver`.
+- **Seats are not emptied for a line that no seat can help at the moment.** While decode or prefill is full, taking a seat from an idle family frees nothing right away. The scheduler used to take many seats then, and families lost theirs with nobody seated instead. Now one seat goes every 5 seconds until the line moves.
+- **A family about to pass its limit may use decode's reserve.** The scheduler normally keeps 10% of the output-speed target free. A family that has waited 90% of `max_wait_s` is seated into that reserve, as long as every running turn is still forecast to meet the target.
+
+Simulated, two prefill and two decode workers, `bronze` on `share`, minutes 15 to 75, this version against the one before:
+
+| | Seeds | `silver` on time, turns of users let in, lowest seed | Output on time, all tiers |
+| --- | --- | --- | --- |
+| Case B | 53, 59, 61, 67 | .935 to .983 | +3.3% |
+| Case B with four times the `bronze` users | 53, 59 | .943 to .986 | +3.8% |
+| Case B with 1,140 `silver` families that stay | 53, 59 | .857 to .963 | +6.0% |
+| `gold` near its limit | 53, 59 | .910 to .947 | +0.5% |
+| Case A | 53, 59 | .987 to .984 | 0.0% |
+| Case C | 53, 59 | .970 to .974 | +0.2% |
+
+Total output changed by at most 0.3% in each, and `gold` met its goal in every run.
+
+Two things got worse:
+
+- **New `gold` users wait a little longer for a first seat.** In case B the slowest tenth waited 11 seconds or more, against 1 to 2 before, and the longest wait was 66 and 121 seconds, against 13 and 14. The limit is 180.
+- **Long wait limits are not kept for everyone,** because of the second change: see [Known limits](#known-limits).
 
 ### A rush of new users
 
@@ -188,14 +223,16 @@ When many new users arrive within minutes, the scheduler lets in more of them th
 
 - **When.** Most in the first 20 minutes, while the tier's seats fill for the first time.
 - **What still held.** `gold` and `silver` met their on-time goals in every run.
-- **With a limit of 600 seconds** nobody was seated later than 1.1 times the limit, on the four seeds tested (53 to 67) with an earlier build. Seeds 53 and 59 were run again on this version, and the longest wait was 1.07 times the limit.
+- **The table is from an earlier build.** On this version, seeds 53, 59, 61 and 67 have 44, 95, 62 and 75 `silver` seats later than 1.1 times the limit. That count also has the families that waited to get a seat back.
+- **When all 1,200 users come within 2 minutes,** far more are late. On seeds 53 and 59 this version has 750 and 1,221 such seats in two hours, nearly all in the first 20 minutes, and the longest wait is 486 and 504 seconds. Three runs of the version before, with limits of 179 to 181 seconds, had 724 to 736 and 911 to 1,172.
+- **A limit of 600 seconds does not help on this version.** Earlier versions kept it for everyone. Now 41 and 74 seats came later than 1.1 times the limit: see [Known limits](#known-limits).
 - **With a slower start** there were about 90% fewer: 64 when the users arrived over 30 minutes and 54 over 60, against 582 over 10 (seeds 53 and 59 together, counted in the seat log). The late ones came when the seats first filled, not at the start. The users are drawn anew for each speed, so this is a comparison of like loads, not of the same users.
 
 **Why.** The forecast for a new family looks at how fast seats came free in the last minutes. While the seats fill for the first time that rate is too high, so the forecast is too short. This is the likely cause, not a proven one.
 
 **What did not help.** A brake on giving up seats while prefill is full was tried. It halved the late seatings on the seeds it was built on, and did not lower them on four new ones (188 without it, 221 with it), so it is not in.
 
-**What you can do.** Bring users over in steps, or set a longer `max_wait_s` for the tier.
+**What you can do.** Bring users over in steps.
 
 ### Where the numbers come from
 
@@ -204,7 +241,7 @@ The figures in these pages are simulated unless they say live. They come from de
 | Figures | Build |
 | --- | --- |
 | Late seats in a rush of new users, slower starts, and hints that are off by 20% | Build 1 |
-| `gold` close to its own limit, with its wait limit at 600 seconds | Build 2, an earlier state of this version |
+| `gold` close to its own limit, with its wait limit at 600 seconds | Build 2, an earlier state of this scheduler |
 | The brake that was tried, the rule for returning families, and earlier live runs | Other earlier builds |
 
 Build 2 made the same decisions as build 1 in the six runs that were compared: four of case B and one each of cases A and C, byte for byte.
@@ -217,7 +254,7 @@ The version before the change to how best-effort work starts was compared with b
 - **Case A: the same within noise.** The router asked about the sessions that wait in another order, and that order can move a rotation by a few seconds. In case A one `bronze` family gave up its seat 8 seconds earlier. `gold` on time was 0.977 instead of 0.978, `silver` 0.976 in both, and weighted on-time output 0.2% lower. Three more orders gave one or the other of these two results.
 - **In a live router that order is random in each process,** so two runs of one build can differ for this reason alone.
 
-With the present policy values, that version also met both goals in cases A and B (seed 59). The figures of this version are in [`expected.json`](../simulation/expected.json):
+With the present policy values, that version also met both goals in cases A and B (seed 59). The figures of the present version are in [`expected.json`](../simulation/expected.json), not in this table:
 
 | Seed 59, minutes 15 to 75 | A, old values | A, present values | B, old values | B, present values |
 | --- | --- | --- | --- | --- |
@@ -245,7 +282,7 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 **These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start), the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b) and the example in [Run a case on a cluster](run-a-case-on-a-cluster.md).
 
-The session scheduler's runs below used a development build with the same plugin code as this version. The policy classes had the same users (seed 59) and targets, in earlier runs.
+**The GPU runs on this page used the version before; these three changes have run in simulation only so far.** They are the changes for [tiers that take turns](#tiers-that-take-turns). In the notes below, "the change" is the one for best effort [after a start](#after-a-start). The policy classes had the same users (seed 59) and targets, in earlier runs.
 
 #### Case A
 
@@ -260,9 +297,9 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 | Users with a wait of 10 minutes or more for a first token | 7.8%, all `bronze` | None |
 
 - **Both met both goals.** The session scheduler gave 19% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
-- **`gold` was lowest in minutes 15 to 40,** at 0.954, against 0.999 for the policy classes. The published version before this one had 0.930 there, with the same users. Besides the change, the newer run differed in one setting: it wrote the forecast log.
+- **`gold` was lowest in minutes 15 to 40,** at 0.954, against 0.999 for the policy classes. The version without the change had 0.930 there, with the same users. Besides the change, the newer run differed in one setting: it wrote the forecast log.
 - **Slightly more `bronze` users waited long than before the change:** 9.8% of them for 10 minutes or more. We had set 9.1% as our limit before the run. The difference is about 13 users, and we have not measured how much this figure varies between runs.
-- **One `bronze` request never ended for its client,** although the frontend had counted it as finished. It happened once in the run with the burst too, and in runs of other versions and of Duru. We do not know why: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+- **One `bronze` request never ended for its client,** although the frontend had counted it as finished. It happened once in the run with the burst too, and in runs of other versions and of Duru. The likely cause is fixed: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
 
 #### Case A with a burst of silver users
 

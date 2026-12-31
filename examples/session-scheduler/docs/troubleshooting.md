@@ -69,7 +69,7 @@ jq -c '{t, p: .tiers.gold.protect}' scheduler-logs/scheduler.seats.jsonl | tail 
 | --- | --- | --- |
 | Many `protect_cap` holds, `waiting` high | The tier alone exceeds what the pool serves on time; the cap holds new sessions so seated ones stay on time | Add capacity, or raise the tier's `max_wait_s`. See [Tuning](configuration.md#top-tier-does-not-fit). |
 | Seated turns late, few holds | Turns queue behind long cold prefills on the prefill workers | Check the vLLM `--long-prefill-token-threshold` flags and `engine_and_cache`. |
-| Late turns in bursts, `family_cap` holds | Families with many subagents run only their share of turns while the pool is full. The hold can be as long as the first-token target. In the bursts of an earlier [live run](how-it-works.md#live-runs-on-gpus) it had held most of the late `silver` turns, and most of those were short subagent turns | A known limit. Add decode capacity, or start fewer subagents at once. |
+| Late turns in bursts, `family_cap` holds | The tier has the family cap: `advanced.tiers.<tier>.family_cap` is not `false`. Families with many subagents then run only their share of turns while the pool is full. The hold can be as long as the first-token target. In the bursts of an earlier [live run](how-it-works.md#live-runs-on-gpus) it had held most of the late `silver` turns, and most of those were short subagent turns | The example policies set `family_cap: false` for `silver`, and older files do not. Set it, or add decode capacity. The price is under [Known limits](how-it-works.md#known-limits). |
 | `ttft` holds on an idle pool | The speed table is slower than the engine | Fix the speed table ([Deployment](deployment.md#step-table-and-forward-pass-metrics)). |
 | The tier's holds are `behind_earlier` with `ahead` naming a lower tier | Should not happen for a `protect` tier. The order of the tiers may be wrong | Check `tier_order`. |
 
@@ -170,7 +170,9 @@ A retried session waits from scratch, and `retry_place_kept_total` does not move
 
 ## A client waits forever
 
-The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this in 3 of 34 live runs, one request in each, and do not know the cause. One of the three runs used Duru and not the session scheduler. In the two runs whose frontend log we have, the frontend had finished the whole answer.
+The frontend shows nothing in flight and has logged `request completed` for the request, but the client still waits for the end of the answer. We have seen this in 3 of 34 live runs, one request in each. One of the three runs used Duru and not the session scheduler. In the two runs whose frontend log we have, the frontend had finished the whole answer.
+
+**Builds with `hyper` before 1.11.1 could lose the end of a reply.** This fits what we saw, but those runs did not prove it. This version has 1.11.1: check `Cargo.lock` if you build from another commit.
 
 - Give the client a read timeout that it can live with. It must be longer than the longest `max_wait_s` in the policy, because a request that waits in line gets no bytes.
 - If you see it, save the open sockets (`/proc/net/tcp`) of the client and the frontend before you stop either. They show which side still holds the connection.
