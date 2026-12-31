@@ -113,10 +113,10 @@ impl State {
             .and_then(|m| m.rate(rot::min_backlog_s(limit)));
         let extra = self.rotation_admitted.get(&tier).copied().unwrap_or(0.0);
         let (in_time, wait) = r.admits(rate, extra, share);
-        // No new family while a returning one has waited half the bound.
+        // No new family while a returning one has waited this share of the bound.
         let waiting = self.returners_waiting(offer.ingress);
         let returning_waited_s = waiting.get(&tier).copied().unwrap_or(0.0);
-        let held = returning_waited_s >= 0.5 * limit;
+        let held = returning_waited_s >= self.config.returning_wait_share(&tier) * limit;
         let admit = by_right || in_time && !held;
         let now = offer.ingress;
         let seat_free = !admit && self.free_seat(offer, lapsed_root.as_deref());

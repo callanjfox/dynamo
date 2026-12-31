@@ -794,6 +794,16 @@ impl SessionSchedulerConfig {
             .is_some_and(|classes| !classes.is_empty())
     }
 
+    /// The share of `tier`'s wait limit a returning family waits before no new family is let in:
+    /// half for a tier with an attainment target, `admit_below` for a best-effort one.
+    pub fn returning_wait_share(&self, tier: &str) -> f64 {
+        if self.is_promised_tier(tier) {
+            0.5
+        } else {
+            self.admission.rotation_admission.admit_below
+        }
+    }
+
     pub fn promised_pairs(&self) -> Vec<(String, String, f64)> {
         self.admission
             .targets

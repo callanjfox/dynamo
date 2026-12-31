@@ -77,7 +77,7 @@ The rule acts only when it is needed. Until families have been waiting for a whi
 
 #### Families already waiting come first
 
-One more rule holds however good the forecast looks. While a family that lost its seat has waited half of `max_wait_s` to get one back, no new family of that tier is let in. People already let in were promised a turn within the limit.
+One more rule holds however good the forecast looks. While a family that lost its seat has waited half of `max_wait_s` to get one back, no new family of that tier is let in. In a tier without an `on_time` goal, such as `bronze`, it is `admit_below` x `max_wait_s` instead of half. People already let in were promised a turn within the limit.
 
 ### Worked example
 

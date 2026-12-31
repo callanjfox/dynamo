@@ -34,7 +34,8 @@
 //!   `lapsed`), `tier`, `seats`, `n`, `rate_per_s` (seatings per second while backlogged),
 //!   `projected_wait_s` (null: unbounded), `limit_s`, `admit_share`, `returning_waited_s` (the
 //!   longest wait of a returning family) and `rules`, what refused it: `forecast` (the projected
-//!   wait), `returning_wait` (a returning family waited half the limit) or both. Seats lines then carry
+//!   wait), `returning_wait` (a returning family waited half the limit, or `admit_share` of it
+//!   on a tier without an attainment target) or both. Seats lines then carry
 //!   `rotation` per gated tier ([`crate::rotation::TierRotation`]) and the seat log `lease`
 //!   events.
 //! - `scheduler.decode.jsonl`: the decode ranks' running-request limit

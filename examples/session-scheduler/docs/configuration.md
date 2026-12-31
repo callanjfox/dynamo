@@ -200,7 +200,7 @@ By default, the class of the tiers without an `on_time` goal gives way to the cl
 
 ### Early refusal
 
-A tier listed in `rotation_admission_tiers` refuses a new family at once, with HTTP 429 `no_capacity`, when the family would wait too long. `admit_below` and `let_in_on_time` set how close to `max_wait_s` it goes. One rule has no key: while a family that lost its seat has waited half of `max_wait_s` to get one back, no new family of that tier is let in, unless a seat is free and nobody is in line. See [Taking turns](how-it-works.md#taking-turns).
+A tier listed in `rotation_admission_tiers` refuses a new family at once, with HTTP 429 `no_capacity`, when the family would wait too long. `admit_below` and `let_in_on_time` set how close to `max_wait_s` it goes. One rule has no key: while a family that lost its seat has waited half of `max_wait_s` to get one back (`admit_below` x `max_wait_s` in a tier without an `on_time` goal), no new family of that tier is let in, unless a seat is free and nobody is in line. See [Taking turns](how-it-works.md#taking-turns).
 
 ## Decode picker
 

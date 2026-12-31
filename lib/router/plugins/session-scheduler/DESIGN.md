@@ -193,7 +193,7 @@ The forecast is multiplied by a correction, read from the last 128 families: the
 
 **The 90 % rule.** A new family is let in while the corrected forecast is at most `admit_below` (0.9) x `max_wait_s`. The refusal log calls this rule `forecast`.
 
-**The half-limit rule.** While a family that lost its seat has waited half of `max_wait_s`, no new family of the tier is let in. The refusal log calls this rule `returning_wait`. The half is fixed in the code. `rotation_admission_closed` shows only the 90 % rule; `returning_family_longest_wait_seconds` shows this one, refreshed every 10 s.
+**The half-limit rule.** While a family that lost its seat has waited half of `max_wait_s`, no new family of the tier is let in. On a tier without an `on_time` goal it is `admit_below` x `max_wait_s` instead of half (`returning_wait_share` in `config.rs`): with a long limit the half told new families "full" for as long as the line was longer than it, though they would have been seated inside the limit. The refusal log calls this rule `returning_wait`. The half is fixed in the code. `rotation_admission_closed` shows only the 90 % rule; `returning_family_longest_wait_seconds` shows this one, refreshed every 10 s.
 
 The door arms after 300 s of queueing, or half the limit when that is shorter. A free seat with nobody in line is always given.
 
@@ -356,6 +356,7 @@ Run them with `cargo test -p dynamo-session-scheduler`.
 | Another turn id is another turn | `a_request_naming_another_turn_is_not_the_refused_turns_retry` |
 | Who the scheduler unseats may come back | `a_family_whose_seat_was_taken_is_never_refused_while_it_keeps_its_place`, `a_family_whose_idle_seat_ended_for_kv_keeps_its_place` |
 | Families let in come before new ones | `a_waiting_returning_family_holds_other_unseats_and_the_door` |
+| The door of a best-effort tier shuts later | `a_returning_wait_shuts_a_best_effort_door_at_admit_below_and_a_promised_one_at_half` |
 | A free seat with nobody in line is given | `a_free_seat_with_nobody_in_line_is_never_refused` |
 | A gated tier is one line | `a_gated_tier_is_one_line_by_time_waited` |
 | A parent is not judged when its sub-agent is in | `a_parent_joins_its_seated_sub_agent_whatever_the_door_says` |

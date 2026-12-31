@@ -646,6 +646,47 @@ async fn a_waiting_returning_family_holds_other_unseats_and_the_door() {
     assert!((300.0..=311.0).contains(&shown_s()), "{}", shown_s());
 }
 
+/// A returning family's wait shuts the door of a tier with a target at half the limit, and of a
+/// best-effort tier at `admit_below` of it. The tier's name does not matter, only its target.
+#[tokio::test(start_paused = true)]
+async fn a_returning_wait_shuts_a_best_effort_door_at_admit_below_and_a_promised_one_at_half() {
+    for promised in [true, false] {
+        let mut c = rotation_config(600.0);
+        if !promised {
+            c.admission.targets.remove("silver");
+        }
+        let share = if promised {
+            0.5
+        } else {
+            c.admission.rotation_admission.admit_below
+        };
+        let mut s = scheduler(c, 1_000);
+        let gate = s.dispatch_gate().unwrap();
+        seat_done(&mut s, gate.as_ref(), "a", "silver", 300).await;
+        seat_done(&mut s, gate.as_ref(), "r", "silver", 300).await;
+        park_for_test(&s, "r");
+        offer(&mut s, "r-2", &ctx("r", "silver", false), 900);
+        let mut shut_at = None;
+        for i in 1..60 {
+            pass(&s, 10).await;
+            // A fast turnover: only the returning family's wait can refuse.
+            s.inner()
+                .state
+                .lock()
+                .set_rotation_rate_for_test("silver", 1e6, Instant::now());
+            let id = format!("n{i}");
+            let new = try_offer(&mut s, &format!("{id}-1"), &ctx(&id, "silver", false), 900);
+            if let Err(why) = new {
+                let why = why.to_string();
+                assert!(why.contains("a returning family has waited"), "{why}");
+                shut_at = Some(10.0 * f64::from(i));
+                break;
+            }
+        }
+        assert_eq!(shut_at, Some(share * 600.0), "promised: {promised}");
+    }
+}
+
 /// The gate starts to judge after half the limit of backlog when that is under
 /// `MIN_BACKLOG_S`, so a short limit is enforced before its first waiters reach it.
 #[tokio::test(start_paused = true)]

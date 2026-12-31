@@ -107,7 +107,7 @@ Tiers that refuse new families early, by default the `cycle` tiers, add these. [
 | `rotation_families{tier}`, `rotation_slice_seconds{tier}` | gauge | N, and how long a family holds a seat (S / R). |
 | `rotation_idle_members{tier}` | gauge | Idle families that left in the last 15 minutes. |
 | `rotation_admission_closed{tier}`, `rotation_bound_broken{tier}` | gauge | 1 while new families are refused because of the forecast; 1 while the forecast is over the limit even without a new family. |
-| `returning_family_longest_wait_seconds{tier}` | gauge | Longest wait now of a family that lost its seat and is back in line. From half the limit, new families are refused whatever the forecast says. |
+| `returning_family_longest_wait_seconds{tier}` | gauge | Longest wait now of a family that lost its seat and is back in line. From half the limit (`admit_below` x the limit in a tier without an `on_time` goal), new families are refused whatever the forecast says. |
 | `rotation_families_admitted_total{tier, kind}`, `rotation_refusals_total{tier, kind}` | counter | Families let in and refused. `kind` is `new` or `lapsed` (away for over 15 minutes). Each retry counts again. |
 | `refused_families{tier}`, `refused_oldest_wait_seconds{tier}` | gauge | Families refused early whose clients still retry, and the longest time since a first refusal. |
 | `rotation_lease_expiries_total{tier, reason}` | counter | Idle families that passed 15 minutes. |
@@ -115,7 +115,7 @@ Tiers that refuse new families early, by default the `cycle` tiers, add these. [
 Alert ideas:
 
 - **Waits over the limit**: the 15-minute p95 of `cycle_back_wait_seconds` above `max_cycle_wait_seconds` for 15 minutes.
-- **Closed for long**: `rotation_admission_closed` at 1, or `returning_family_longest_wait_seconds` over half the limit, for 30 minutes. Capacity is short for the tier's load.
+- **Closed for long**: `rotation_admission_closed` at 1, or `returning_family_longest_wait_seconds` over half the limit (`admit_below` x the limit in a tier without an `on_time` goal), for 30 minutes. Capacity is short for the tier's load.
 - **Limit broken**: `rotation_bound_broken` at 1 for 10 minutes. The tier has less capacity than its families need. Add capacity, or wait for families to leave.
 - **Correction high**: `wait_forecast_correction_ratio` well above 1 for an hour. Seats turn over unevenly, and new families are refused earlier for it.
 

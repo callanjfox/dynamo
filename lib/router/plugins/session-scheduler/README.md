@@ -83,12 +83,13 @@ turns. Its 180 s is how long a new gold family is held before a 429.
 | `rotation_admission_tiers` | the `cycle` tiers | tiers that refuse new families early; a `share` tier may be listed |
 
 One margin has no key. **While a family that lost its seat has waited half of `max_wait_s` to get
-one back, no new family of that tier is let in** (429 `no_capacity`, rule `returning_wait` in
+one back, no new family of that tier is let in**, on a tier with an `on_time` goal. On a tier without
+one it is `admit_below` of `max_wait_s` (429 `no_capacity`, rule `returning_wait` in
 `scheduler.refuse.jsonl`); a new family still gets in when a seat is free and nobody is in line. It
 holds however good the forecast looks. Why: people already let in were promised a turn within the
 limit. In simulation, on an earlier build that is not public, the rule left fewer families never let in, and
 output was the same within 1 %.
-The half is a fixed value in `src/scheduler/rotation_gate.rs`.
+The half is a fixed value in `src/config.rs` (`returning_wait_share`).
 
 These are defaults measured on one model and one GPU type, the ones the shipped files are for.
 Learning them per deployment is future work. The router logs every resolved setting once at start.

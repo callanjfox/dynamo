@@ -39,7 +39,8 @@
 //! **One line.** A gated tier's waiters are one line by time waited: new families and those back
 //! from a rotation alike. While a returning family waits, or while the projection is over the
 //! bound, a seat of the tier is taken only by the cycle's own rotations or for a higher tier. Once
-//! a returning family has waited half the bound, no new family is let in.
+//! a returning family has waited half the bound, no new family is let in. A tier without an
+//! attainment target uses `admit_below` of the bound instead of half.
 
 use dynamo_kv_router::plugins::request_classifier::prometheus::{
     self, CounterVec, GaugeVec, HistogramVec, Registry,
@@ -209,7 +210,8 @@ pub struct RotationRefusal {
 
 /// [`RotationRefusal::rules`]: the projected wait is over the limit's share.
 pub const FORECAST: &str = "forecast";
-/// [`RotationRefusal::rules`]: a returning family has waited half the limit.
+/// [`RotationRefusal::rules`]: a returning family has waited half the limit, or `admit_below`
+/// of it on a tier without an attainment target.
 pub const RETURNING_WAIT: &str = "returning_wait";
 
 impl RotationRefusal {
@@ -335,7 +337,8 @@ impl RotationExport {
             returning_longest: gauge(
                 "returning_family_longest_wait_seconds",
                 "Longest wait now of a family that lost its seat and is back in line (0: none). \
-                 New families are refused from half the bound",
+                 New families are refused from half the bound, or from admit_below x the bound \
+                 on a tier without an attainment target",
             )?,
             broken: gauge(
                 "rotation_bound_broken",

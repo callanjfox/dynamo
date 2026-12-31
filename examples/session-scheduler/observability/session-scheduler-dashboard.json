@@ -2150,7 +2150,7 @@
     {
       "type": "timeseries",
       "title": "New families: forecast wait against the limit (scheduler)",
-      "description": "For tiers that refuse early. Two rules close the door to new families. Red: the forecast wait for one more family, corrected by how wrong recent forecasts were, is over `admit_below` of the limit (0.9 by default). Orange: a family that lost its seat and is back in line has waited half the limit.",
+      "description": "For tiers that refuse early. Two rules close the door to new families. Red: the forecast wait for one more family, corrected by how wrong recent forecasts were, is over `admit_below` of the limit (0.9 by default). Orange: a family that lost its seat and is back in line has waited half the limit. In a tier without an `on_time` goal it is 0.9 of the limit: that 0.9 is written into the query, so change it with `admit_below`.",
       "datasource": {
         "type": "prometheus",
         "uid": "${datasource}"
@@ -2201,7 +2201,7 @@
             "type": "prometheus",
             "uid": "${datasource}"
           },
-          "expr": "max by (tier) (max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_returning_family_longest_wait_seconds{namespace=~\"$namespace\", tier=~\"$tier\"}) >= bool 0.5 * max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_max_cycle_wait_seconds{namespace=~\"$namespace\", tier=~\"$tier\"}))",
+          "expr": "max by (tier) (max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_returning_family_longest_wait_seconds{namespace=~\"$namespace\", tier=~\"$tier\"}) >= bool ((0.5 * max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_max_cycle_wait_seconds{namespace=~\"$namespace\", tier=~\"$tier\"}) and max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_attainment_target_ratio{namespace=~\"$namespace\", tier=~\"$tier\"})) or 0.9 * max by (namespace, pod, tier) (dynamo_component_router_plugin_session_scheduler_max_cycle_wait_seconds{namespace=~\"$namespace\", tier=~\"$tier\"})))",
           "legendFormat": "{{tier}}: closed by that wait",
           "refId": "E",
           "range": true
