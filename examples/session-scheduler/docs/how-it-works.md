@@ -163,7 +163,7 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 - **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated on the version before this one with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 25% of the `silver` seats that rotated had lasted less than 120 seconds, and 9% and 8% no more than about 6 seconds. In case B, 4% and 8% had lasted less than 120 seconds. The half-limit rule made 99% and 97% of the rotations with the long stays, and 72% and 82% in case B.
 - **A tier near its own limit crowds out the tier below it, and a few of its own users wait long.** Simulated with `gold` close to filling the pool, seeds 53 and 59, the longest wait of a `gold` user in line was 400 and 453 seconds, more than its limit of 180. `silver` waited up to 770 and 706 seconds. On the version before, it was 243 and 453 for `gold`, and 915 and 706 for `silver`. Size the pool so that the top tier fits with room to spare.
 - **Large families can see late turns in a burst, on a tier with the family cap.** When the pool is full, a family of such a tier runs only its share of turns at once, so a parent that starts many subagents waits for some of them. In the example policies `silver` has no family cap (`family_cap: false`) and `gold`, as a `protect` tier, has none either. The price is that a family with many subagents takes more of decode from the others.
-- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 219 `bronze` families had a seat at a time, and about 20 of their turns ran. So a family with a seat can still wait long for its next turn. On the version before, it was 160 seats and 26 turns. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md). When `gold` and `silver` fill decode, `bronze` nearly stops for 10 to 20 minutes, and most of its users wait through the same stop. `when_full: share` does not avoid that. Simulated on the version before this one with seeds 53, 59, 61 and 67, `share` in case B gave 8% to 21% more `bronze` output than `cycle`, and 55% to 96% of the users still waited 10 minutes or more. Its longest waits in minutes 15 to 75 were 25 to 29 minutes, against 10 to 19 with `cycle`. In case C, 22 to 45 families then waited more than an hour between two turns, against none.
+- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 219 `bronze` families had a seat at a time, and about 20 of their turns ran. So a family with a seat can still wait long for its next turn. That was version 2 of the [live runs](#live-runs-on-gpus). On version 1, it was 160 seats and 26 turns. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md). When `gold` and `silver` fill decode, `bronze` nearly stops for 10 to 20 minutes, and most of its users wait through the same stop. `when_full: share` does not avoid that. Simulated on the version before this one with seeds 53, 59, 61 and 67, `share` in case B gave 8% to 21% more `bronze` output than `cycle`, and 55% to 96% of the users still waited 10 minutes or more. Its longest waits in minutes 15 to 75 were 25 to 29 minutes, against 10 to 19 with `cycle`. In case C, 22 to 45 families then waited more than an hour between two turns, against none.
 - **Engine and cache facts are typed by hand.** The scheduler cannot read the shared pool's size or the prefill engine's step limits yet. Wrong values give wrong forecasts, so state what the engines really run.
 - **The defaults do not adapt to another model or GPU.** They are fixed values in the code. The forecast itself is fitted to your engines while it runs.
 - **Without first-token targets, the default prefill limit only makes new users wait.** In simulation the median new user waited minutes for a first answer. If no class in the policy has such a target, raise the limit. See [No first-token target](configuration.md#no-first-token-target).
@@ -184,7 +184,7 @@ Live runs on GPUs, seed 59, two prefill and two decode workers, share of turns o
 | Case A | .934 / .924 | .968 / .970 | .999 / .991 |
 | Case A with a burst of `silver` users at minute 30 | .852 / .866 | .974 / .961 | 1.000 / .993 |
 
-There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the changes. The session scheduler still has more late turns than they do in these minutes. "After" is the version before this one. This version has run cases B and C: in the first 15 minutes of case B it had .949 / .923, against .927 / .873 for the version before.
+There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the changes. The session scheduler still has more late turns than they do in these minutes. "After" is not this version, but version 1 of the three in [Live runs on GPUs](#live-runs-on-gpus). In the first 15 minutes of case B, version 2 had .949 / .923, against .927 / .873 for version 1.
 
 ### Refused users keep their order
 
@@ -332,7 +332,13 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 **These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start), the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b) and the example in [Run a case on a cluster](run-a-case-on-a-cluster.md).
 
-**All the runs marked session scheduler or this version ran on the released scheduler code.** "The version before" is the one without the changes for [tiers that take turns](#tiers-that-take-turns). The policy classes had the same users (seed 59) and targets, in earlier runs.
+**Three versions of the scheduler appear here:**
+
+- **Version 3** is this one, where [refused users keep their order](#refused-users-keep-their-order). Only case B has run on it.
+- **Version 2** is the one before, with the changes for [tiers that take turns](#tiers-that-take-turns). All runs marked session scheduler without a number are version 2.
+- **Version 1** is the one before version 2.
+
+The policy classes had the same users (seed 59) and targets, in earlier runs.
 
 #### Case A
 
@@ -348,8 +354,8 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 
 - **Both met both goals.** The session scheduler gave 20% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
 - **`gold` was lowest early on.** In minutes 15 to 40 it was at 0.964, against 0.999 for the policy classes.
-- **Level with the version before,** which had 0.972, 0.973 and 16,910 on the same set-up. Every request got its end.
-- **10.2% of the `bronze` users waited 10 minutes or more at least once,** against 9.8% on the version before. We have not measured how much this figure varies between runs.
+- **Level with version 1,** which had 0.972, 0.973 and 16,910 on the same set-up. Every request got its end.
+- **10.2% of the `bronze` users waited 10 minutes or more at least once,** against 9.8% on version 1. We have not measured how much this figure varies between runs.
 
 **Do not compare output between the cases.** With the same users, case A gave about 7% more weighted output on the set-up of these guides than on our test set-up: 16,870 to 16,980 in three runs, against 15,740 to 16,000 in three, on different versions of the scheduler. The vLLM version is the likely cause, but other parts differ too, and we have not tested them one by one. Each table compares runs on one set-up.
 
@@ -363,17 +369,17 @@ The users of case A, seed 59, with many new `silver` users at minute 30. Both ru
 | 30 to 35, the burst | 0.884 / 0.810 | 1.000 / 0.427 |
 | 35 to 40 | 0.953 / 0.957 | 0.990 / 0.719 |
 
-Weighted output on time was 17,160 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead. On the version before, `gold` had 0.851 in these five minutes, and the weighted output was 17,220.
+Weighted output on time was 17,160 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead. On version 1, `gold` had 0.851 in these five minutes, and the weighted output was 17,220.
 
-Of the `bronze` users, 2.9% waited 10 minutes or more for a first token, against 6.5% on the version before. We have not measured how much this figure varies between runs.
+Of the `bronze` users, 2.9% waited 10 minutes or more for a first token, against 6.5% on version 1. We have not measured how much this figure varies between runs.
 
 #### Case B
 
 Case B ran for 75 minutes on the same test set-up as the burst. The clients sent exact hints. The policy classes are Dynamo's own, without a session scheduler, on an earlier build.
 
-Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The version before and the policy classes had the same users, in earlier runs.
+Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. Version 1 and the policy classes had the same users, in earlier runs.
 
-| Minutes 15-75 / 55-75 | This version | Version before | Policy classes |
+| Minutes 15-75 / 55-75 | Version 2 | Version 1 | Policy classes |
 | --- | --- | --- | --- |
 | `gold`, offered turns on time (goal 0.90) | 0.983 / 0.981 | 0.977 / 0.973 | 0.985 / 0.994 |
 | `silver`, offered turns on time (goal 0.70) | 0.966 / 0.959 | 0.912 / 0.905 | 0.000 / 0.000 |
@@ -384,19 +390,38 @@ Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. The
 | `bronze` output, tokens a second | 1,130 / 1,490 | 1,430 / 1,360 | not listed |
 | `bronze` users with a wait of 10 minutes or more | 79% | 5% | not listed |
 
-- **The session scheduler met both goals, also in the last 20 minutes.** Weighted output on time was 5% higher than on the version before, and total output the same.
-- **`bronze` pays for it.** Its output was 21% lower over the hour. Its typical longest wait between two turns doubled, from 505 to 1,022 seconds, and 79% of its users waited 10 minutes or more at least once. The 5% of the version before was one good run: in simulation it had 9% to 11% on three seeds and 86% on the fourth. The longest wait was shorter, 1,172 seconds against 1,427. To favor `bronze` more, see [A tier without a goal](#known-limits).
+- **The session scheduler met both goals, also in the last 20 minutes.** Weighted output on time was 5% higher than on version 1, and total output the same.
+- **`bronze` pays for it.** Its output was 21% lower over the hour. Its typical longest wait between two turns doubled, from 505 to 1,022 seconds, and 79% of its users waited 10 minutes or more at least once. The 5% of version 1 was one good run: in simulation it had 9% to 11% on three seeds and 86% on the fourth. The longest wait was shorter, 1,172 seconds against 1,427. To favor `bronze` more, see [A tier without a goal](#known-limits).
 - **The gain for `silver` is probably real, the one in families let in is not shown.** Two runs with these changes had 0.971 and 0.966, against 0.912. The first ran a development build with `bronze` still on `share`, and without two of the changes. Runs of one version have differed by about 0.045 on this share, and by 44 to 81 on the count of families never let in.
 - **We chose the settings of the policy classes.** `gold`, `silver` and `bronze` have a quantum of 8000, 2000 and 1000, and stop at a prefill load of 1.0, 0.95 and 0.85: see [`policy-classes.yaml`](../simulation/schedulers/policy-classes.yaml). The run also had a decode limit for each class, which the router ignores in disaggregated serving. Nobody else has reviewed these settings. Policy classes refuse nobody, so when `silver` does not fit, all its turns wait, 60 seconds in the median, and none is on time.
 - **Do not compare the two output rows with each other.** The first counts only tokens of turns that were on time, and counts a `gold` token twice and a `bronze` token half. The second counts every token once.
 - **The session scheduler keeps its promises to those it lets in by turning others away.** Read the on-time shares together with the families that were never let in.
-- **One run does not show much.** Five earlier runs with these users, each with another version of the scheduler, gave `silver` 0.918, 0.888, 0.882, 0.927 and 0.919 in minutes 15 to 54. The last is the version before in the table. This version had 0.970. In simulation a tiny change of one setting moves case B by as much as those five differ: see [Where the numbers come from](#where-the-numbers-come-from).
+- **One run does not show much.** Five earlier runs with these users, each with another version of the scheduler, gave `silver` 0.918, 0.888, 0.882, 0.927 and 0.919 in minutes 15 to 54. The last is version 1 in the table. Version 2 had 0.970. In simulation a tiny change of one setting moves case B by as much as those five differ: see [Where the numbers come from](#where-the-numbers-come-from).
+
+**Version 3 beside version 2.** The same users and test set-up, one run each. The rows marked * count the whole run, and the others minutes 15 to 75:
+
+| | Version 3 | Version 2 |
+| --- | --- | --- |
+| `gold`, offered turns on time (goal 0.90) | 0.983 | 0.983 |
+| `silver`, offered turns on time (goal 0.70) | 0.968 | 0.966 |
+| Output on time, weighted 2, 1 and 0.5, tokens a second | 24,830 | 24,730 |
+| All output, not weighted, tokens a second | 23,240 | 23,110 |
+| `bronze` output, tokens a second | 1,220 | 1,130 |
+| New `silver` users, first try to first answer: middle / p90 / longest | 20 / 24 / 26 min | 11.5 / 39 / 64 min |
+| New `silver` users that were never let in | 238 of 715 | 218 of 718 |
+| `silver` users that had to wait and were passed by a later one * | 555 of 1,205 (46%) | 1,030 of 1,206 (85%) |
+| `silver` users that came before minute 45 and had no answer at minute 75 * | 0 | 100 |
+| `silver` seats later than 1.1 times the 180 second limit * | 54, longest 217 s | 19, longest 222 s |
+
+- **Order shares the wait, it does not make room.** About as many users never get in, and they are now the last ones to come. The middle wait is nearly twice as long, and the longest less than half.
+- **More `silver` seats came late,** which the simulation had not shown. We do not know why, and one run each cannot settle it.
+- **The differences in output and on-time shares are within what two runs of one version differ by.**
 
 #### Case C
 
 Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool. It ran for 75 minutes on the same test set-up as the burst and case B, with an 80 GB pool.
 
-| Minutes 15-75 | This version | Version before |
+| Minutes 15-75 | Version 2 | Version 1 |
 | --- | --- | --- |
 | `gold`, offered turns on time (goal 0.90) | 0.950 | 0.949 |
 | `silver`, offered turns on time (goal 0.70) | 0.947 | 0.937 |
@@ -405,7 +430,7 @@ Case C has few `gold` and `silver` users, many `bronze` ones and a small KV pool
 | `bronze`, longest wait after the first answer, middle user / p90 / longest | 6 / 2,141 / 2,918 s | 9 / 1,678 / 3,798 s |
 | `bronze` users told "full" and never served | 16 | 0 |
 
-- **`gold`, `silver` and output are level** with the version before.
+- **`gold`, `silver` and output are level** with version 1.
 - **Taking turns did not shorten `bronze`'s long waits here.** The longest one is shorter, but the wait at p90 is longer.
 - **New `bronze` users wait long on both versions.** Of those who came in minutes 15 to 75, 410 of 486 had no answer by minute 75, against 394 of 474. All but the 16 got one while the rest of the load finished.
 
