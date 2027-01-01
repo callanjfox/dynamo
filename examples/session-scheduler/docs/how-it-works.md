@@ -414,7 +414,7 @@ Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. Ver
 | `silver` seats later than 1.1 times the 180 second limit * | 54, longest 217 s | 19, longest 222 s |
 
 - **Order shares the wait, it does not make room.** About as many users never get in, and they are now the last ones to come. The middle wait is nearly twice as long, and the longest less than half.
-- **More `silver` seats came late,** which the simulation had not shown. We do not know why, and one run each cannot settle it.
+- **More `silver` seats came late by this count, but about as many passed the limit itself:** 54 waited longer than 180 seconds, against 55. Nearly all late seats of both versions came in one burst, 11 to 13 minutes after the first users got a seat. On version 3 more of that burst ended just past the 198 seconds where this count starts. The burst is older than this change, and it is not fixed: see [A rush of new users](#a-rush-of-new-users). One run each does not settle it.
 - **The differences in output and on-time shares are within what two runs of one version differ by.**
 
 #### Case C
