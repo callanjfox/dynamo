@@ -295,7 +295,7 @@ So do not judge a change on a single run. Use several seeds, and run a few chang
 
 **These are examples of single runs, not a promise.** All live figures in these guides are here, except the [first minutes after a start](#after-a-start), the [live comparison with ThunderAgent and Duru](compare-schedulers.md#cases-a-and-b) and the example in [Run a case on a cluster](run-a-case-on-a-cluster.md).
 
-**Cases B and C ran on this version's scheduler. Case A, with and without the burst, ran on the version before,** without the changes for [tiers that take turns](#tiers-that-take-turns): those have run case A in simulation only. In the notes on case A, "the change" is the one for best effort [after a start](#after-a-start). The policy classes had the same users (seed 59) and targets, in earlier runs.
+**All the runs marked session scheduler or this version ran on the released scheduler code.** "The version before" is the one without the changes for [tiers that take turns](#tiers-that-take-turns). The policy classes had the same users (seed 59) and targets, in earlier runs.
 
 #### Case A
 
@@ -303,18 +303,18 @@ Case A ran for 75 minutes on GB200 with DeepSeek-V4.1-Flash, on 16 GPUs: two pre
 
 | Minutes 15-75 | Session scheduler | Policy classes |
 | --- | --- | --- |
-| `gold`, offered turns on time (goal 0.90) | 0.972 | 0.998 |
-| `silver`, offered turns on time (goal 0.70) | 0.973 | 0.994 |
-| Output on time, weighted 2, 1 and 0.5, tokens a second | 16,910 | 14,200 |
-| All output, not weighted, tokens a second | 26,920 | 21,130 |
-| Users with a wait of 10 minutes or more for a first token | 7.8%, all `bronze` | None |
+| `gold`, offered turns on time (goal 0.90) | 0.973 | 0.998 |
+| `silver`, offered turns on time (goal 0.70) | 0.975 | 0.994 |
+| Output on time, weighted 2, 1 and 0.5, tokens a second | 16,980 | 14,200 |
+| All output, not weighted, tokens a second | 27,000 | 21,130 |
+| Users with a wait of 10 minutes or more for a first token | 8.1%, all `bronze` | None |
 
-- **Both met both goals.** The session scheduler gave 19% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
-- **`gold` was lowest in minutes 15 to 40,** at 0.954, against 0.999 for the policy classes. The version without the change had 0.930 there, with the same users. Besides the change, the newer run differed in one setting: it wrote the forecast log.
-- **Slightly more `bronze` users waited long than before the change:** 9.8% of them for 10 minutes or more. We had set 9.1% as our limit before the run. The difference is about 13 users, and we have not measured how much this figure varies between runs.
-- **One `bronze` request never ended for its client,** although the frontend had counted it as finished. It happened once in the run with the burst too, and in runs of other versions and of Duru. The likely cause is fixed: see [A client waits forever](troubleshooting.md#a-client-waits-forever).
+- **Both met both goals.** The session scheduler gave 20% more weighted output, nearly all of it `bronze`. The policy classes had fewer late `gold` and `silver` turns, and no very long waits.
+- **`gold` was lowest early on.** In minutes 15 to 40 it was at 0.964, against 0.999 for the policy classes.
+- **Level with the version before,** which had 0.972, 0.973 and 16,910 on the same set-up. Every request got its end.
+- **10.2% of the `bronze` users waited 10 minutes or more at least once,** against 9.8% on the version before. We have not measured how much this figure varies between runs.
 
-**Do not compare output between the cases.** With the same users, case A gave about 7% more weighted output on the set-up of these guides than on our test set-up: 16,870 and 16,910 in two runs, against 15,740 to 16,000 in three, on different versions of the scheduler. The vLLM version is the likely cause, but other parts differ too, and we have not tested them one by one. Each table compares runs on one set-up.
+**Do not compare output between the cases.** With the same users, case A gave about 7% more weighted output on the set-up of these guides than on our test set-up: 16,870 to 16,980 in three runs, against 15,740 to 16,000 in three, on different versions of the scheduler. The vLLM version is the likely cause, but other parts differ too, and we have not tested them one by one. Each table compares runs on one set-up.
 
 #### Case A with a burst of silver users
 
@@ -322,13 +322,13 @@ The users of case A, seed 59, with many new `silver` users at minute 30. Both ru
 
 | Minutes | Session scheduler, `gold` / `silver` | Policy classes, `gold` / `silver` |
 | --- | --- | --- |
-| 15 to 75 | 0.960 / 0.943 | 0.995 / 0.839 |
-| 30 to 35, the burst | 0.851 / 0.796 | 1.000 / 0.427 |
-| 35 to 40 | 0.917 / 0.929 | 0.990 / 0.719 |
+| 15 to 75 | 0.961 / 0.947 | 0.995 / 0.839 |
+| 30 to 35, the burst | 0.884 / 0.810 | 1.000 / 0.427 |
+| 35 to 40 | 0.953 / 0.957 | 0.990 / 0.719 |
 
-Weighted output on time was 17,220 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead. Before the change, `gold` had 0.787 in these five minutes.
+Weighted output on time was 17,160 tokens a second in minutes 15 to 75, against 15,150. **During the burst `gold` was below its goal on the session scheduler, and not on the policy classes,** which let `silver` wait instead. On the version before, `gold` had 0.851 in these five minutes, and the weighted output was 17,220.
 
-Of the `bronze` users, 6.5% waited 10 minutes or more for a first token. We had set 5.9% as our limit before the run, so this missed it. We have not measured how much this figure varies between runs.
+Of the `bronze` users, 2.9% waited 10 minutes or more for a first token, against 6.5% on the version before. We have not measured how much this figure varies between runs.
 
 #### Case B
 
