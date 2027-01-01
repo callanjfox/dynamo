@@ -417,7 +417,7 @@ Each cell has minutes 15 to 75, and then only the last 20 of them, 55 to 75. Ver
 - **Order shares the wait, it does not make room.** About as many users never get in, and they are now the last ones to come. The middle wait is nearly twice as long, and the longest less than half. So more `silver` users wait 10 minutes or more.
 - **The drop for `bronze` looks larger than it is.** The longest wait of the middle `bronze` user fell from 17 to 9.7 minutes, which is just under the line of 10.
 - **Do not compare the users never let in with the [simulated counts](#refused-users-keep-their-order).** The live load ends after 75 minutes, and the simulated one after two hours.
-- **More `silver` seats came late by this count, but about as many passed the limit itself:** 54 waited longer than 180 seconds, against 55. Nearly all late seats of both versions came in one burst, 11 to 13 minutes after the first users got a seat. On version 3 more of that burst ended just past the 198 seconds where this count starts. The burst is older than this change, and it is not fixed: see [A rush of new users](#a-rush-of-new-users). One run each does not settle it.
+- **More `silver` seats came late by this count, but about as many passed the limit itself:** 54 waited longer than 180 seconds, against 55. Nearly all late seats of both versions came in one burst, 10 to 12 minutes after the first user got a seat. On version 3 more of that burst ended just past the 198 seconds where this count starts. The burst is older than this change, and it is not fixed: see [A rush of new users](#a-rush-of-new-users). One run each does not settle it.
 - **The differences in output and on-time shares are within what two runs of one version differ by.**
 
 #### Case C
