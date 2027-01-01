@@ -276,7 +276,8 @@ What the expected results show:
   [the middle user pays for the order](../docs/how-it-works.md#refused-users-keep-their-order).
 - **The wait limit is missed in case B at 180 s.** The longest wait of a silver user was 1.2 to 1.5 times
   the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`), and 8 to 48 silver seats in
-  each were given later than 1.1 times the limit. At 600 s there were none in the two cells of the file.
+  each were given later than 1.1 times the limit. In `b` on seed 53 the longest wait rose from 209 s on the
+  version before to 277 s, although fewer seats were late, 23 against 35. At 600 s there were none in the two cells of the file.
 - **Bronze pays in case B.** It owes more than twice the turns that it sent. Its output in `b` was 8 % and 10 %
   higher than in the version before, which had cut it by 12 % and 22 %.
 - **In case C, silver is hardly seated late.** Three seats were, on seed 53, where its longest wait was 235 s.
@@ -285,7 +286,7 @@ What the expected results show:
 - **With gold close to its limit, silver waits far too long:** up to 4.3 and 3.9 times the limit. Gold met
   its on-time goal, but 105 and 167 gold families got a 429 at their 180 s limit.
   All of these users got a seat later. The longest wait of a gold user in line was 400 s and 453 s, 2.2 and
-  2.5 times its limit.
+  2.5 times its limit. On the version before it was 243 s and 453 s, so seed 53 got worse.
 
 ## What is missing
 

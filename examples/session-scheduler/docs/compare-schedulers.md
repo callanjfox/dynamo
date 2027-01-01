@@ -190,10 +190,12 @@ The last column counts the same over the whole run, and in brackets those of the
 | Bronze output, thousand tokens a second | 1.2 | 4.6 | 3.0 | 2.5 |
 | Waited 10 minutes or more: gold / silver / bronze | 0% / 8% / 47% | 0% / 0% / 0.3% | 28% / 28% / 30% | 56% / 58% / 60% |
 | New silver users never served | 31 of 788 | 0 | 0 | 0 |
+| New silver users, first try to first answer, median | 206 s | 33 s | 10.5 s | 0.3 s |
 | Turns sent only, on target: gold / silver | .986 / .970 | .993 / .000 | .947 / .942 | .976 / .972 |
 | The same in minutes 0 to 15 | .928 / .897 | .999 / .116 | .203 / .197 | .419 / .408 |
 
 - **Each one is good at something else.** The session scheduler met both goals. It paid with bronze, and with 31 silver users it never served. The policy classes had the best gold, gave bronze the most and kept almost nobody waiting for 10 minutes, but had no silver turn on target. Duru and ThunderAgent turned nobody away, and gave bronze more than twice the session scheduler's output.
+- **The others answer a new silver user much sooner.** The session scheduler makes new users wait until there is room to keep its promise to them, 206 seconds at the median. ThunderAgent and Duru let them start at once or nearly so, and hold users back later.
 - **Duru held back fewer users than ThunderAgent.** About 3 in 10 of its users waited 10 minutes or more, against about 6 in 10. It just met the silver goal, and missed the one for gold.
 - **Silver on the policy classes** got its first token after 34 seconds at the median and 20 at best, against a target of 2. They refuse nobody, so when silver does not fit, all its turns wait.
 
@@ -207,7 +209,7 @@ The last column counts the same over the whole run, and in brackets those of the
 | All output, not weighted, thousand tokens a second | 25.7 | 22.4 |
 | Bronze output, thousand tokens a second | 1.4 | 3.2 |
 | Waited 10 minutes or more: gold / silver / bronze | 0% / 33% / 79% | 71% / 70% / 67% |
-| New silver users never served | 461 of 897 | 0 |
+| New silver users never served | 461 of 897 | 0 of 773 |
 | Turns sent only, on target: gold / silver | .984 / .964 | .885 / .906 |
 | The same in minutes 0 to 15 | .931 / .877 | .066 / .076 |
 
