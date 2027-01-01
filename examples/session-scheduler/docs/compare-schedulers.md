@@ -175,6 +175,27 @@ The last column counts the same over the whole run, and in brackets those of the
 - **Each row is one run.** On silver, our own runs of this case on different versions ranged from .700 to .798, so one run each does not settle the difference to ThunderAgent. The one on gold is larger than any we have seen between runs.
 - **ThunderAgent and Duru ran at the same time, on one build.** The session scheduler ran at another time: [Live runs on GPUs](how-it-works.md#live-runs-on-gpus) says which version. An earlier run of each gave ThunderAgent .701 and .660 on target, and Duru .559 and .566. ThunderAgent ran without the session affinity of its guide, as in simulation. Policy classes with the same users are in [Live runs on GPUs](how-it-works.md#case-b).
 
+**Live: case B with other users, and with more users**
+
+**One live run each. We chose the settings, and the team behind ThunderAgent has not reviewed them. It is not told any tier or target.** The session scheduler is this version's. Each pair ran at the same time with the same users, for 75 minutes, on GPUs set up with [these guides](run-a-case-on-a-cluster.md). On target counts waiting turns as missed, as above.
+
+| Minutes 15-75 | Session scheduler, 1,200 users, seed 53 | ThunderAgent, same users | Session scheduler, 1,600 users, seed 59 | ThunderAgent, same users |
+| --- | --- | --- | --- | --- |
+| Gold on target | .986 | .720 | .984 | .511 |
+| Silver on target | .946 | .664 | .665 | .528 |
+| Output on target, weighted 2, 1 and 0.5, thousand tokens a second | 27.5 | 19.7 | 27.9 | 21.0 |
+| All output, not weighted, thousand tokens a second | 25.8 | 19.6 | 25.7 | 22.4 |
+| Bronze output, thousand tokens a second | 1.2 | 2.5 | 1.4 | 3.2 |
+| Waited 10 minutes or more: gold / silver / bronze | 0% / 8% / 47% | 56% / 58% / 60% | 0% / 33% / 79% | 71% / 70% / 67% |
+| New silver users never served | 31 of 788 | 0 | 461 of 897 | 0 |
+
+- **Gold was on target in both of the session scheduler's runs,** at .986 and .984. On ThunderAgent, which treats all users alike, it was .720 and .511.
+- **The session scheduler pays with new silver users and with bronze.** With 1,600 users it turned away about half of the new silver users, and 79% of its bronze users waited 10 minutes or more. Its silver is then below .70 when waiting turns count. ThunderAgent turned nobody away and gave bronze more than twice the output. Its price is that it holds users back in the middle of their work: about 70% of them waited 10 minutes or more with 1,600 users, and many of those waits ended only after 30 minutes.
+- **Turns sent, without the turns that waiting users would have sent:** with 1,200 users, gold and silver were on target for .986 and .970 on the session scheduler, and .976 and .972 on ThunderAgent. With 1,600 users it was .984 and .964, and .885 and .906.
+- **The start is not in the table.** In the first 15 minutes, gold and silver were on target for .928 and .897 of turns sent on the session scheduler with 1,200 users, and .419 and .408 on ThunderAgent. With 1,600 users it was .931 and .877, and .066 and .076.
+- **Some silver users got their seat after the 180 second limit.** With 1,600 users, 79 silver seats of the session scheduler came after that limit, 48 of them more than 10% late, in a burst around minute 10. The longest wait was 276 seconds.
+- **ThunderAgent's run with 1,600 users was stopped** about 10 minutes after its load ended, with 1,016 turns still open. Gold and silver turns still open count as missed.
+- **Do not compare output with the table above.** Those runs were on our own test set-up, which gave about 7% less output in case A with the session scheduler: see [Case A](how-it-works.md#case-a).
 
 ### Agents without tiers
 
