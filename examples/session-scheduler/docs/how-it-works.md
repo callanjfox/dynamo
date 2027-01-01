@@ -149,25 +149,26 @@ The plugin uses the router's queue, policy classes and worker selection. It does
 
   | `silver`'s `max_wait_s` | Seeds | Version before | This version | Longest wait, this version |
   | --- | --- | --- | --- | --- |
-  | 180 | 53, 59, 61, 67 | 47, 182, 59, 91 | 35, 34, 68, 57 | 209 to 267 s |
-  | 300 | 53, 59 | 69, 0 | 73, 0 | 384 and 298 s |
-  | 600 | 53, 59, 61, 67 | 0, 0, 0, 0 | 0, 0, 3, 0 | 560 to 700 s |
+  | 180 | 53, 59, 61, 67 | 35, 34, 68, 57 | 23, 19, 46, 53 | 228 to 277 s |
+  | 300 | 53, 59 | 73, 0 | 0, 0 | 290 and 291 s |
+  | 600 | 53, 59, 61, 67 | 0, 0, 3, 0 | 0, 0, 3, 0 | 552 to 700 s |
 
-  Nearly all of those at 180 and 300 seconds came in the first 20 minutes. `silver` met its on-time goal in all of these runs.
-- **New users of a full best-effort tier are told "full".** In case C, with its small KV pool, `bronze` takes turns with a limit of one hour. Simulated on seeds 53, 59, 61 and 67, 532 to 832 of about 2,200 new `bronze` users got a 429 `no_capacity` before their first seat. Such a user keeps no place in line. 341 to 392, nearly a sixth, never got an answer in the two hours. All of them came in the second hour. The version before left 313 to 351 without an answer, but nearly all of those waited in line without being told.
+  On the version before, nearly all of those at 180 and 300 seconds came in the first 20 minutes. `silver` met its on-time goal in all of these runs. **Do not take the lower counts as a fix.** On GPUs, with one run of case B on each version and the same users (seed 59), this version had more late `silver` seats, 54 against 19. The longest wait was 217 seconds.
+- **New users of a full best-effort tier are told "full".** In case C, with its small KV pool, `bronze` takes turns with a limit of one hour. Simulated on seeds 53, 59, 61 and 67, 566 to 878 of about 2,200 new `bronze` users got a 429 `no_capacity` before their first seat. They are let in in the order they came. 340 to 375, nearly a sixth, never got an answer in the two hours. All of them came in the second hour. The version before refused 532 to 832, and left 341 to 392 without an answer.
+- **In case C, a few `silver` users can wait too.** On seed 53, 18 of 653 `silver` users got a 429 first and three `silver` seats came late, after 235 seconds at most. The version before had none there, and a longest wait of 17 seconds. On the other three seeds the longest wait was 15 seconds or less.
 - **Prompts of a tier without a goal can delay the tiers above it.** Once sent to a prefill worker, a turn is not overtaken. In [live case A](#case-a), the prefill workers had been sent more than twice as many new `bronze` tokens in the 2 seconds before a late `gold` turn as before one on time. No setting that we tried fixes this without losing output.
 - **When many users arrive at once, some are seated after a wait limit of a few minutes.** This is a known fault, not a setting to tune. See [A rush of new users](#a-rush-of-new-users).
 - **A tier whose families do not pause turns over slowly.** Seats rotate only at stopping points.
 - **It does not yet use how a reply ended.** Dynamo can tell it whether a reply ended in a tool call, but it does not read that. Without pause hints from the client, a family reaches a stopping point only after 64 requests or 120 idle seconds. Our published results are with hints. On two seeds of case B in simulation, turning them off made no clear difference to `gold` or `silver`. Other cases and real clients are not measured. See [Stopping points](client-contract.md#stopping-points).
-- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 25% of the `silver` seats that rotated had lasted less than 120 seconds, and 9% and 8% no more than about 6 seconds. In case B, 4% and 8% had lasted less than 120 seconds. The half-limit rule made 99% and 97% of the rotations with the long stays, and 72% and 82% in case B.
-- **A tier near its own limit crowds out the tier below it, and a few of its own users wait long.** Simulated with `gold` close to filling the pool, seeds 53 and 59, the longest wait of a `gold` user in line was 243 and 453 seconds, more than its limit of 180. `silver` waited up to 915 and 706 seconds. Size the pool so that the top tier fits with room to spare.
+- **A seat on a `cycle` tier can be short.** `cycle_stops` and `min_seat_s` are not minimums. Once a family has waited half of `max_wait_s`, a seated one gives way at its next stopping point. Simulated on the version before this one with the shipped policy (`max_wait_s` 180, `min_seat_s` 120) on seeds 53 and 59: with 1,140 long-staying `silver` families, 27% and 25% of the `silver` seats that rotated had lasted less than 120 seconds, and 9% and 8% no more than about 6 seconds. In case B, 4% and 8% had lasted less than 120 seconds. The half-limit rule made 99% and 97% of the rotations with the long stays, and 72% and 82% in case B.
+- **A tier near its own limit crowds out the tier below it, and a few of its own users wait long.** Simulated with `gold` close to filling the pool, seeds 53 and 59, the longest wait of a `gold` user in line was 400 and 453 seconds, more than its limit of 180. `silver` waited up to 770 and 706 seconds. On the version before, it was 243 and 453 for `gold`, and 915 and 706 for `silver`. Size the pool so that the top tier fits with room to spare.
 - **Large families can see late turns in a burst, on a tier with the family cap.** When the pool is full, a family of such a tier runs only its share of turns at once, so a parent that starts many subagents waits for some of them. In the example policies `silver` has no family cap (`family_cap: false`) and `gold`, as a `protect` tier, has none either. The price is that a family with many subagents takes more of decode from the others.
-- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 219 `bronze` families had a seat at a time, and about 20 of their turns ran. So a family with a seat can still wait long for its next turn. On the version before, it was 160 seats and 26 turns. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md). When `gold` and `silver` fill decode, `bronze` nearly stops for 10 to 20 minutes, and most of its users wait through the same stop. `when_full: share` does not avoid that. Simulated on this version with seeds 53, 59, 61 and 67, `share` in case B gave 8% to 21% more `bronze` output than `cycle`, and 55% to 96% of the users still waited 10 minutes or more. Its longest waits in minutes 15 to 75 were 25 to 29 minutes, against 10 to 19 with `cycle`. In case C, 22 to 45 families then waited more than an hour between two turns, against none.
+- **A tier without a goal can hold seats that it cannot use.** Its seats are limited by KV, but its turns by the decode limit that protects the other tiers. In [live case B](#case-b), about 219 `bronze` families had a seat at a time, and about 20 of their turns ran. So a family with a seat can still wait long for its next turn. On the version before, it was 160 seats and 26 turns. Count running turns, not seats, to see what such a tier gets: `in_flight` beside `seated` in [`scheduler.seats.jsonl`](monitoring.md). When `gold` and `silver` fill decode, `bronze` nearly stops for 10 to 20 minutes, and most of its users wait through the same stop. `when_full: share` does not avoid that. Simulated on the version before this one with seeds 53, 59, 61 and 67, `share` in case B gave 8% to 21% more `bronze` output than `cycle`, and 55% to 96% of the users still waited 10 minutes or more. Its longest waits in minutes 15 to 75 were 25 to 29 minutes, against 10 to 19 with `cycle`. In case C, 22 to 45 families then waited more than an hour between two turns, against none.
 - **Engine and cache facts are typed by hand.** The scheduler cannot read the shared pool's size or the prefill engine's step limits yet. Wrong values give wrong forecasts, so state what the engines really run.
 - **The defaults do not adapt to another model or GPU.** They are fixed values in the code. The forecast itself is fitted to your engines while it runs.
 - **Without first-token targets, the default prefill limit only makes new users wait.** In simulation the median new user waited minutes for a first answer. If no class in the policy has such a target, raise the limit. See [No first-token target](configuration.md#no-first-token-target).
 - **It works best when refused users go elsewhere.** If every refused client keeps retrying, the door stays shut and new families wait outside instead of in line.
-- **Refused families are let in in order, but no sooner.** With the same room, an order only moves the wait from some users to others.
+- **Refused families are let in in order, but no sooner.** With the same room, an order only moves the wait from some users to others. **The middle wait of a new `silver` user about doubles, while the longest drops.** See [Refused users keep their order](#refused-users-keep-their-order).
 
 ### After a start
 
@@ -185,9 +186,45 @@ Live runs on GPUs, seed 59, two prefill and two decode workers, share of turns o
 
 There is one run in each cell, with the same users. The policy classes ran at the same time as the runs before the changes. The session scheduler still has more late turns than they do in these minutes. "After" is the version before this one. This version has run cases B and C: in the first 15 minutes of case B it had .949 / .923, against .927 / .873 for the version before.
 
+### Refused users keep their order
+
+This version lets families that were told "full" in in the order they were first refused. Before, each retry was judged on its own, so a user who came later could get in first, and a few were refused for more than an hour.
+
+Simulated, case B, new `silver` users who came in minutes 15 to 75, the version before this one against this one:
+
+| | Seed 53 | Seed 59 |
+| --- | --- | --- |
+| From the first try to a seat, middle user | 352 to 855 s | 704 to 1,213 s |
+| The same, p90 | 1,771 to 1,012 s | 2,639 to 1,373 s |
+| The same, longest | 4,795 to 1,110 s | 5,238 to 1,452 s |
+| Never let in | 17 of 761 to 0 of 757 | 42 of 722 to 0 of 721 |
+| Never let in, whole run | 192 to 210 | 265 to 279 |
+
+- **This is the price of the order: the middle user waits about twice as long.** The first three rows leave out users who never got a seat.
+- **More users wait 10 minutes or more.** On seed 59, 47% of the `silver` users did at least once, against 28% on the version before.
+- **Nobody extra gets in.** As many users are told "full", and slightly more are never let in over the whole run. They are now those who came last. On the version before, some of them had come in the first hour.
+- **The order is not exact.** When a seat is free and nobody is in line, it goes to one of the first eight refused. A user who is between two tries can be passed for a few seconds.
+
+The version also has a second change: the door counts on new seats only as far as decode has room for them. See [A rush of new users](#a-rush-of-new-users).
+
+What both changes do to the promises and the output, this version against the one before. Each cell has seed 53, then seed 59, over the same minutes as the table in the next section:
+
+| | `silver` on time, turns of users let in | Weighted output on time | `bronze` output |
+| --- | --- | --- | --- |
+| Case B | .989 to .988 / .986 to .988 | -0.3% / -0.5% | +8% / +10% |
+| Case B with a `silver` limit of 600 seconds | .970 to .969 / .974 to .977 | -0.6% / -0.2% | +11% / +8% |
+| Case B where 20% of `gold` and `silver` stays end without a word | .989 to .992 / .990 to .992 | -0.5% / +0.1% | +10% / +12% |
+| Case B with 1,140 `silver` families that stay | .966 to .967 / .971 to .976 | -0.1% / +0.9% | +4% / -15% |
+| `gold` near its limit | .954 to .972 / .932 to .935 | +0.3% / 0.0% | -4% / +2% |
+| Case A | .983 to .979 / .988 to .988 | -0.1% / 0.0% | 0% / 0% |
+| Case A with a burst of `silver` users | .975 to .975 / .968 to .971 | 0.0% / +0.1% | 0% / 0% |
+| Case C | .973 to .969 / .979 to .979 | -0.2% / 0.0% | +1% / 0% |
+
+`gold` met its goal in every run, and total output changed by -0.6% to +0.5%. The changes in the first two columns are within what a tiny change of one setting does: see [Where the numbers come from](#where-the-numbers-come-from).
+
 ### Tiers that take turns
 
-This version changes how seats and turns are given out while decode is full. [Live runs on GPUs](#live-runs-on-gpus) says which of these changes have run live.
+The version before this one changed how seats and turns are given out while decode is full. [Live runs on GPUs](#live-runs-on-gpus) says which of these changes have run live.
 
 - **A family's subagents run at once.** Before, they waited while decode was full and the family already ran its share. That wait was often close to the whole first-token target. It is a setting, `advanced.tiers.<tier>.family_cap`, and the example policies turn it off for `silver`.
 - **Seats are not emptied for a line that no seat can help at the moment.** While decode or prefill is full, taking a seat from an idle family frees nothing right away. The scheduler used to take many seats then, and families lost theirs with nobody seated instead. Now one seat goes every 5 seconds until the line moves.
@@ -196,7 +233,7 @@ This version changes how seats and turns are given out while decode is full. [Li
 - **`bronze` takes turns too.** The example policies set it to `cycle`. Those let in keep moving, and new `bronze` users are told early when the hour can't be kept. Before, it was on `share`.
 - **The door for best effort stays open longer.** New families of a tier are not let in while a returning one has waited too long. In a tier without a goal that is now 90% of `max_wait_s` (`admit_below`) instead of half. Tiers with a goal keep the half.
 
-Simulated, two prefill and two decode workers, this version against the one before. Each cell has seed 53, then seed 59. The minutes are 15 to 75, but 30 to 105 for the `silver` families that stay, and 15 to 60 where stays end without a word and for `gold` near its limit:
+Simulated, two prefill and two decode workers. **The tables and figures in this section compare the version before this one with its own predecessor.** They were not run again on this version. Each cell has seed 53, then seed 59. The minutes are 15 to 75, but 30 to 105 for the `silver` families that stay, and 15 to 60 where stays end without a word and for `gold` near its limit:
 
 | | `silver` on time, turns of users let in | Weighted output on time | `bronze` output |
 | --- | --- | --- | --- |
@@ -209,7 +246,7 @@ Simulated, two prefill and two decode workers, this version against the one befo
 | Case A with a burst of `silver` users | .976 to .975 / .967 to .968 | -0.6% / +0.2% | -1% / 0% |
 | Case C | .970 to .973 / .976 to .979 | -0.5% / -0.1% | -3% / -1% |
 
-All rows come from [`expected.json`](../simulation/expected.json) of this version and of the one before. Total output changed by -1.5% to +0.8% in these runs, and `gold` met its goal in every one. Three results come from runs that are not in that file:
+All rows come from the `expected.json` of those two versions, in the history of this repository. Total output changed by -1.5% to +0.8% in these runs, and `gold` met its goal in every one. Three results come from runs that are not in that file:
 
 - **Case B on seeds 61 and 67:** +2.7% and +3.9% weighted output on time, -28% and -23% `bronze` output.
 - **Case B with four times the `bronze` users,** seeds 53 and 59: +2.9% and +3.6%, and -13% and -18%.
@@ -220,8 +257,8 @@ New `gold` users get their first seat sooner: in each of these runs nine in ten 
 What got worse:
 
 - **`bronze` pays for `silver` in case B.** Its output is 12% to 28% lower on the four seeds. On three of them, 87% to 96% of the `bronze` users waited 10 minutes or more for a turn at least once. Before, that was so on one seed, and about 10% on the others. The very long waits are shorter: the longest between two turns, over the whole run, was 745 to 1,195 seconds, against 1,601 to 1,769.
-- **In case C, new `bronze` users are told "full"** instead of waiting in line: see [Known limits](#known-limits). In return, no `bronze` user let in waited more than an hour between two turns. Before, 10 to 51 did.
-- **With `gold` near its limit, a few new `gold` users still wait long.** In minutes 15 to 75, 16 and 9 waited more than 10 seconds for a first seat, against 39 and 49 before. The longest waits were 218 and 125 seconds, against 244 and 54. The limit is 180.
+- **In case C, new `bronze` users are told "full"** instead of waiting in line: see [Known limits](#known-limits). In return, no `bronze` user let in waited more than an hour between two turns, which holds on this version too. Before, 10 to 51 did.
+- **With `gold` near its limit, a few new `gold` users still wait long.** In minutes 15 to 75, 16 and 9 waited more than 10 seconds for a first seat, against 39 and 49 before. The longest waits were 218 and 125 seconds, against 244 and 54. The limit is 180. This version has 19 and 9, and 265 and 125 seconds. Two more runs of seed 53, with limits of 179 and 181 seconds for `silver`, had 2 and 13, and 21 and 125 seconds.
 
 ### A rush of new users
 
@@ -236,12 +273,12 @@ When many new users arrive within minutes, the scheduler lets in more of them th
 
 - **When.** Most in the first 20 minutes, while the tier's seats fill for the first time.
 - **What still held.** `gold` and `silver` met their on-time goals in every run.
-- **The table is from an earlier build.** On this version, seeds 53, 59, 61 and 67 have 35, 34, 68 and 57 `silver` seats later than 1.1 times the limit. That count also has the families that waited to get a seat back.
-- **When all 1,200 users come within 2 minutes,** far more are late. On seeds 53 and 59 this version has 715 and 1,008 such seats in two hours, nearly all in the first 20 minutes, and the longest wait is 484 and 482 seconds. Three runs of the version before, with limits of 179 to 181 seconds, had 724 to 736 and 911 to 1,172.
+- **The table is from an earlier build.** On this version, seeds 53, 59, 61 and 67 have 23, 19, 46 and 53 `silver` seats later than 1.1 times the limit, against 35, 34, 68 and 57 on the version before. That count also has the families that waited to get a seat back.
+- **When all 1,200 users come within 2 minutes,** far more are late. On seeds 53 and 59 this version has 713 and 1,008 such seats in two hours, and the longest wait is 484 and 482 seconds. The version before had 715 and 1,008. So neither change of this version helps here.
 - **With a limit of 600 seconds** almost nobody was late: 3 seats on one of the four seeds came later than 1.1 times the limit, and none on the others. See [Known limits](#known-limits).
 - **With a slower start** there were about 90% fewer: 64 when the users arrived over 30 minutes and 54 over 60, against 582 over 10 (seeds 53 and 59 together, counted in the seat log). The late ones came when the seats first filled, not at the start. The users are drawn anew for each speed, so this is a comparison of like loads, not of the same users.
 
-**Why.** The forecast for a new family looks at how fast seats came free in the last minutes. While the seats fill for the first time that rate is too high, so the forecast is too short. This is the likely cause, not a proven one.
+**Why.** The forecast for a new family looks at how fast waiters got seats in the last minutes. While the seats fill for the first time, most of them are new seats, and that ends when decode is full. In one simulated run of case B we saw the door let in about 200 families around minute 10 on such a forecast. This version counts new seats only as far as decode has room for them. In simulation that lowers the late seats of case B, but not those of a 2 minute rush, and the one live run did not show it: see [Known limits](#known-limits). So there is another cause that we have not found.
 
 **What did not help.** A brake on giving up seats while prefill is full was tried. It halved the late seatings on the seeds it was built on, and did not lower them on four new ones (188 without it, 221 with it), so it is not in.
 

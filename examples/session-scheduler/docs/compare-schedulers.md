@@ -125,7 +125,7 @@ The tables cover turns sent in minutes 15 to 75 of a two-hour run. Each cell has
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Session scheduler, told 2 s / 20 ms | .986 / .988 | .983 / .988 | .999 / 1.000 | 17.4 / 17.4 | 25.9 / 25.8 | .113 / .097 | 5 / 5 |
+| Session scheduler, told 2 s / 20 ms | .982 / .988 | .979 / .988 | 1.000 / 1.000 | 17.4 / 17.4 | 25.9 / 25.8 | .112 / .097 | 10 / 5 |
 | Session scheduler, told 8 s / 40 ms | .498 / .384 | .461 / .432 | .993 / .998 | 20.2 / 20.4 | 27.3 / 27.4 | .308 / .330 | 141 / 108 |
 | ThunderAgent, default | .606 / .598 | .543 / .581 | .570 / .633 | 15.5 / 15.5 | 20.7 / 20.2 | .669 / .630 | 1 / 0 |
 | ThunderAgent, light idle, 0.01 | .000 / .000 | .000 / .000 | .512 / .643 | 26.4 / 26.5 | 29.1 / 28.9 | .209 / .006 | 3 / 3 |
@@ -141,7 +141,7 @@ The last column counts users who had no answer when the run ended, over the whol
 
 | Scheduler | Gold on target | Silver on target | Silver at 8 s / 40 ms | Silver ms per token, median | Output, thousand tokens a second | Waited 10 minutes or more | Users never answered (came in minutes 15 to 75) |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Session scheduler, told 2 s / 20 ms | .995 / .996 | .857 / .812 | .861 / .816 | 18.0 / 18.0 | 23.5 / 23.6 | .134 / .319 | 193 / 266 (17 / 42) |
+| Session scheduler, told 2 s / 20 ms | .993 / .994 | .869 / .821 | .875 / .827 | 18.0 / 18.0 | 23.4 / 23.5 | .470 / .403 | 211 / 281 (0 / 0) |
 | Session scheduler, told 8 s / 40 ms | .034 / .039 | .025 / .032 | .995 / .989 | 24.5 / 25.2 | 27.5 / 28.0 | .027 / .063 | 1 / 4 (0 / 0) |
 | ThunderAgent, default | .631 / .656 | .656 / .680 | .660 / .686 | 14.8 / 15.3 | 19.3 / 20.3 | .585 / .591 | 1 / 2 (0 / 0) |
 | ThunderAgent, light idle, 0.01 | .001 / .000 | .000 / .000 | .998 / .996 | 25.3 / 26.6 | 28.0 / 28.6 | .000 / .000 | 1 / 3 (0 / 0) |
@@ -149,7 +149,7 @@ The last column counts users who had no answer when the run ended, over the whol
 | Duru, 0.5, the file in this example | .632 / .538 | .645 / .556 | .712 / .618 | 15.6 / 15.1 | 20.0 / 19.5 | .314 / .298 | 3 / 18 (0 / 0) |
 | Duru, light idle, 0.01 | .001 / .000 | .000 / .000 | .996 / .983 | 25.4 / 26.6 | 28.0 / 28.7 | .000 / .000 | 3 / 7 (0 / 0) |
 
-The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Most of the 193 and 266 users that the session scheduler told 2 s / 20 ms never answered came after minute 75: 173 and 224. It refused 192 and 265 of them with a 429. The other schedulers refuse nobody, so their users wait instead. With seed 59, 87% of the session scheduler's `bronze` users waited 10 minutes or more at least once, and 28% of its `silver` users.
+The last column counts the same over the whole run, and in brackets those of them who came in minutes 15 to 75. Nearly all of the 211 and 281 users that the session scheduler told 2 s / 20 ms never answered came after minute 75. It refused 210 and 280 of them with a 429. The other schedulers refuse nobody, so their users wait instead. With seed 59, 35% of the session scheduler's `bronze` users waited 10 minutes or more at least once, and 47% of its `silver` users. On the version before this one, .134 and .319 of all users waited that long. This version lets refused users in in the order they came, so more of them wait, and [the longest waits are shorter](how-it-works.md#refused-users-keep-their-order).
 
 - **At 8 s / 40 ms the light settings do well in case B, and so does the session scheduler when it is told to aim there.** The light settings give the most output in both cases, and in case B none of their users waited 10 minutes. They beat the session scheduler's 2 s / 20 ms run at that looser target. Told 8 s / 40 ms, the session scheduler is level with them: it gets .995 / .989 of silver there, against .998 / .996 for ThunderAgent and .996 / .983 for Duru. In case A it is ahead: .993 / .998, against .512 / .643 and .535 / .634.
 - **At 2 s / 20 ms the light settings miss almost every turn**, because they run at about 26 ms per token.

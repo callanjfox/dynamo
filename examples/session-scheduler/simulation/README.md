@@ -261,26 +261,30 @@ What the expected results show:
 
   | New silver users, minutes 15 to 75 | `b-s53` | `b-s59` |
   |---|---|---|
-  | Came | 761 | 722 |
-  | Got a 429 before their first seat | 722 (95 %) | 699 (97 %) |
-  | Never got a seat | 17 | 42 |
-  | From the first try to a seat, median of those who got one | 352 s | 704 s |
-  | The same, slowest tenth | Over 1,771 s | Over 2,639 s |
+  | Came | 757 | 721 |
+  | Got a 429 before their first seat | 757 (100 %) | 721 (100 %) |
+  | Never got a seat | 0 | 0 |
+  | From the first try to a seat, median | 855 s | 1,213 s |
+  | The same, slowest tenth | Over 1,012 s | Over 1,373 s |
+  | The same, longest | 1,110 s | 1,452 s |
 
   The wait limit of 180 s starts when a user is accepted into the line, not at the first try. The offered
-  share stays high (0.977 and 0.975) because a user who waits sends no other turns. Silver users owed another
-  9,393 and 14,729 turns, beside the 66,899 and 73,072 that they sent.
+  share stays high (0.976 and 0.977) because a user who waits sends no other turns. Silver users owed another
+  8,131 and 13,780 turns, beside the 66,090 and 72,279 that they sent. Over the whole run, 210 and 279 silver
+  users never got a seat. They are the ones who came last, because refused users are let in in order. On the
+  version before, the median was 352 s and 704 s, and the longest 4,795 s and 5,238 s:
+  [the middle user pays for the order](../docs/how-it-works.md#refused-users-keep-their-order).
 - **The wait limit is missed in case B at 180 s.** The longest wait of a silver user was 1.2 to 1.5 times
-  the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`), and 22 to 47 silver seats in
+  the limit in the six cells of that kind (`b`, `leaves` and `long-stay-1140`), and 8 to 48 silver seats in
   each were given later than 1.1 times the limit. At 600 s there were none in the two cells of the file.
-- **Bronze pays in case B.** Its output in `b` was 12 % and 22 % lower than in the version before. On seeds 61 and 67, which are
-  not in the file, it was 28 % and 23 % lower.
-- **In case C, silver is not seated late.** Its longest wait was 17 s and 7 s. Bronze pays for the smaller
-  pool: 532 and 662 of about 2,250 new bronze users were told "full" with a 429, and 342 and 344 never got a
-  seat. No bronze seat was given later than its limit of an hour, counted from when the user was let in.
-- **With gold close to its limit, silver waits far too long:** up to 5.1 and 3.9 times the limit. Gold met
-  its on-time goal, but in the first 20 minutes 115 and 169 gold families got a 429 at their 180 s limit.
-  All of these users got a seat later. The longest wait of a gold user in line was 243 s and 453 s, 1.4 and
+- **Bronze pays in case B.** It owes more than twice the turns that it sent. Its output in `b` was 8 % and 10 %
+  higher than in the version before, which had cut it by 12 % and 22 %.
+- **In case C, silver is hardly seated late.** Three seats were, on seed 53, where its longest wait was 235 s.
+  On seed 59 it was 7 s. Bronze pays for the smaller pool: 566 and 648 of about 2,250 new bronze users were
+  told "full" with a 429, and 375 and 358 never got a seat. No bronze seat was given later than its limit of an hour, counted from when the user was let in.
+- **With gold close to its limit, silver waits far too long:** up to 4.3 and 3.9 times the limit. Gold met
+  its on-time goal, but 105 and 167 gold families got a 429 at their 180 s limit.
+  All of these users got a seat later. The longest wait of a gold user in line was 400 s and 453 s, 2.2 and
   2.5 times its limit.
 
 ## What is missing
